@@ -82,7 +82,7 @@ extension PlayerCoordinator {
                 self.mainView.marquee.resetScroll()
                 self.mainView.timeDisplay.totalDuration = meta.duration
                 Scrobbler.shared.trackStarted(artist: artist, title: title, duration: meta.duration,
-                                               isStream: !track.url.isFileURL && !RemoteTrack.isTrack(track.url))
+                                               isStream: track.url.isRadioStream)
                 self.audioEngine.play()
                 self.mainView.timeDisplay.status = self.audioEngine.status
                 // A crossfade keeps the engine "playing", so no status change would start the scrobble clock
@@ -109,8 +109,10 @@ extension PlayerCoordinator {
                 let message = offline ? AppConstants.Marquee.internetDisabledMessage
                     : error is SubsonicError ? "Subsonic: \(error.localizedDescription)"
                     : error is UPnPError ? "Media server: \(error.localizedDescription)"
+                    : error is PluginSourceError ? "Plug-in: \(error.localizedDescription)"
                     : track.url.isFileURL ? AppConstants.Marquee.cannotOpenFileMessage : AppConstants.Marquee.streamErrorMessage
-                self.mainView.marquee.showTemporaryMessage(message, duration: error is SubsonicError || error is UPnPError ? AppConstants.Marquee.noticeDuration : MarqueeView.flashDuration)
+                let notice = error is SubsonicError || error is UPnPError || error is PluginSourceError
+                self.mainView.marquee.showTemporaryMessage(message, duration: notice ? AppConstants.Marquee.noticeDuration : MarqueeView.flashDuration)
             }
         }
     }

@@ -90,6 +90,8 @@ final class GeneralPluginHost {
         var processAudio: (_ folder: URL?, _ ready: @escaping ([String: Any]) -> Void) -> Void = { _, _ in }
         /// A seek: the unit drops what it holds of the old position
         var flushAudio: () -> Void = {}
+        /// `audio.source`: the plug-in's own `plugin://` entry, at the end of the playlist
+        var addEntry: (TrackItem) -> Void = { _ in }
         var player = PlayerActions()
     }
 
@@ -399,6 +401,10 @@ final class GeneralPluginHost {
             guard let value = number(command["value"]), value.isFinite, (0...100).contains(value) else { return fail(.invalid, "volume must be 0...100") }
             actions.setVolume(Int(round(value)))
         case "enqueue":
+            if let raw = command["url"] as? String, let url = URL(string: raw), PluginAudioSource.isEntry(url) {
+                if let error = receiveSourceEntry(url, command, from: id) { return fail(error.code, error.message) }
+                return
+            }
             guard let raw = command["url"] as? String, let url = acceptedEnqueueURL(raw) else { return fail(.invalid, "invalid enqueue url") }
             actions.enqueue(url)
         case "status":

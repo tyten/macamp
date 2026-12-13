@@ -450,8 +450,11 @@ public class MainWindowView: WinampControlView {
             
             // 4. Draw Bitrate & Samplerate text and Mono/Stereo indicator
             if let meta = AudioEngine.shared.currentMetadata {
-                // A 3-character field: 1411 (CD, WAV) shows its first three digits, as the field cuts it in Winamp
-                BitmapFont.draw(string: String(String(format: "%3d", meta.bitrate).prefix(3)), in: context, at: Layout.bitrate)
+                // A 3-character field: 1411 (CD, WAV) shows its first three digits, as the field cuts it in Winamp.
+                // Unknown (a plug-in's own sound): left empty, not "0"
+                if meta.bitrate > 0 {
+                    BitmapFont.draw(string: String(String(format: "%3d", meta.bitrate).prefix(3)), in: context, at: Layout.bitrate)
+                }
                 BitmapFont.draw(string: String(format: "%2d", meta.sampleRate), in: context, at: Layout.sampleRate)
                 
                 let stereoSlice = (meta.audioMode == .stereo) ? SpriteCatalog.stereoOn : SpriteCatalog.stereoOff

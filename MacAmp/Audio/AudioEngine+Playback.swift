@@ -92,8 +92,8 @@ extension AudioEngine {
 
     private func startFileNode(file: PlaybackSource, from startFrame: AVAudioFramePosition, frames: AVAudioFrameCount, generation gen: Int) {
         scheduleFileSegment(file, from: startFrame, frames: frames, generation: gen)
-        // A network file's node starts once its feed has queued enough (scheduleRemote)
-        if file is RemoteAudioFile || MacAmpObjC.play(playerNode) {
+        // A network file's or plug-in's node starts once its feed has queued enough (scheduleRemote)
+        if file is FedSource || MacAmpObjC.play(playerNode) {
             return
         }
         // Engine reported isRunning == true while its HAL IO unit was wedged/asleep ("player did not see an IO cycle.")
@@ -106,7 +106,7 @@ extension AudioEngine {
     }
 
     private func scheduleFileSegment(_ file: PlaybackSource, from startFrame: AVAudioFramePosition, frames: AVAudioFrameCount, generation gen: Int) {
-        if let remote = file as? RemoteAudioFile {
+        if let remote = file as? FedSource {
             scheduleRemote(remote, from: startFrame, frames: frames, generation: gen)
             return
         }
@@ -124,7 +124,7 @@ extension AudioEngine {
 
     /// A network file is decoded into buffers as it arrives: the node waits until a few are queued, pauses when the
     /// network falls behind (Buffering...) and plays on when it catches up, so the time shown stays the time heard
-    private func scheduleRemote(_ file: RemoteAudioFile, from startFrame: AVAudioFramePosition, frames: AVAudioFrameCount, generation gen: Int) {
+    private func scheduleRemote(_ file: FedSource, from startFrame: AVAudioFramePosition, frames: AVAudioFrameCount, generation gen: Int) {
         let node = playerNode
         matchConnectionFormat(of: node, to: file.processingFormat)
         remoteWaiting = true

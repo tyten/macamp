@@ -89,6 +89,7 @@
     { "name": "skin.colors", "status": "stable", "kinds": ["general", "dsp"] },
     { "name": "audio.process", "status": "stable", "kinds": ["dsp"] },
     { "name": "window.skin", "status": "stable", "kinds": ["general", "dsp"] },
+    { "name": "audio.source", "status": "stable", "kinds": ["general", "dsp"] },
     { "name": "window.controls", "status": "planned", "kinds": ["general", "dsp"] },
     { "name": "window.assets", "status": "planned", "kinds": ["general", "dsp"] },
     { "name": "window.surface", "status": "planned", "kinds": ["general", "dsp"] },
@@ -311,6 +312,25 @@
       "fields": {
         "stream": { "type": "string", "required": true, "enum": ["process"] }
       }
+    },
+    "source_play": {
+      "capability": "audio.source",
+      "fields": {
+        "url": { "type": "string", "required": true, "rule": "The plug-in's own plugin:// entry" },
+        "position": { "type": "number", "required": true, "min": 0, "rule": "Seconds into the entry where the sound starts" },
+        "path": { "type": "string", "required": true, "rule": "Ring file to mmap read-write; replaces any earlier one" },
+        "rate": { "type": "number", "required": true },
+        "channels": { "type": "integer", "required": true, "min": 1, "max": 8 },
+        "format": { "type": "string", "required": true, "enum": ["f32"] },
+        "frames": { "type": "integer", "required": true, "rule": "Frames the ring holds, a power of two" }
+      }
+    },
+    "source_stop": {
+      "capability": "audio.source",
+      "fields": {
+        "url": { "type": "string", "required": true },
+        "path": { "type": "string", "required": true, "rule": "The ring MacAmp stopped reading and deleted" }
+      }
     }
   },
   "commands": {
@@ -359,7 +379,10 @@
     "enqueue": {
       "capability": "player",
       "fields": {
-        "url": { "type": "string", "required": true, "rule": "Existing non-directory file:// URL or http(s):// URL" }
+        "url": { "type": "string", "required": true, "rule": "Existing non-directory file:// URL, http(s):// URL, or plugin://<own bundle id>/<item> (audio.source)" },
+        "title": { "type": "string", "required": false, "maxLength": 200, "rule": "plugin:// entries only; defaults to the item" },
+        "artist": { "type": "string", "required": false, "maxLength": 200, "rule": "plugin:// entries only" },
+        "duration": { "type": "number", "required": false, "min": 0, "rule": "Seconds, more than 0; required for plugin:// entries" }
       }
     },
     "skin_text": {

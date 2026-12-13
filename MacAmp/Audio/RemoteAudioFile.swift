@@ -11,6 +11,19 @@ protocol PlaybackSource: AnyObject {
 
 extension AVAudioFile: PlaybackSource {}
 
+/// A source the engine feeds the file player from a few seconds ahead: a network file, or a plug-in's own entry
+protocol FedSource: PlaybackSource {
+    var title: String { get }
+    var artist: String { get }
+    var bitrate: Int { get }
+    /// `ready`: enough is queued, the node can play; `starved`: it ran dry mid-way, pause it until `ready`;
+    /// `done`: the last frame was heard; `failed`: the source gave up (`done` follows once the queued audio is heard).
+    /// All of them come on an arbitrary thread.
+    func schedule(on node: AVAudioPlayerNode, from start: AVAudioFramePosition, frames: AVAudioFrameCount,
+                  ready: @escaping () -> Void, starved: @escaping () -> Void,
+                  done: @escaping () -> Void, failed: @escaping (Error) -> Void) -> RemoteAudioFile.Feed
+}
+
 public enum RemoteReadError: LocalizedError, Equatable {
     /// The server sends the whole file for a Range request: no seeking, so the track is downloaded instead
     case noRanges
@@ -221,7 +234,7 @@ final class RemoteByteSource {
 /// The engine schedules it through `schedule(on:...)` the way it schedules a segment of an `AVAudioFile`.
 /// shortcut: an MP3 without a Xing / Info header is read through once on open (Core Audio counts its frames; memory only),
 /// a second or so on a home network; estimate the length from the bitrate if long untagged mixes are slow to start.
-final class RemoteAudioFile: PlaybackSource {
+final class RemoteAudioFile: FedSource {
     /// Types Core Audio decodes itself; others (Ogg, APE, WMA, DSF...) go through the converter plug-in, which needs the whole file
     static let streamableTypes: [String: AudioFileTypeID] = [
         "mp3": kAudioFileMP3Type, "mp2": kAudioFileMP2Type, "m4a": kAudioFileM4AType, "m4b": kAudioFileM4AType,
@@ -333,9 +346,11 @@ final class RemoteAudioFile: PlaybackSource {
         private var pending = 0
         private var finished = false
         private var starved = true
-        fileprivate let credits = DispatchSemaphore(value: RemoteAudioFile.buffersAhead)
+        private let credits = DispatchSemaphore(value: RemoteAudioFile.buffersAhead)
 
         var isCancelled: Bool { lock.withLock { cancelled } }
+        /// The node has nothing queued: it is waiting for the source
+        var isIdle: Bool { lock.withLock { pending == 0 } }
 
         func cancel() {
             lock.withLock { cancelled = true }
@@ -343,7 +358,7 @@ final class RemoteAudioFile: PlaybackSource {
         }
 
         /// A buffer went to the node; true when the node may (re)start: enough is queued, or there is nothing more to come
-        fileprivate func scheduled(last: Bool) -> Bool {
+        private func scheduled(last: Bool) -> Bool {
             lock.withLock {
                 pending += 1
                 finished = finished || last
@@ -354,7 +369,7 @@ final class RemoteAudioFile: PlaybackSource {
         }
 
         /// A buffer was heard: .done after the last one, .starved when the network fell behind
-        fileprivate func played() -> PlayedState {
+        private func played() -> PlayedState {
             let state: PlayedState = lock.withLock {
                 pending -= 1
                 if cancelled || pending > 0 { return .playing }
@@ -368,7 +383,7 @@ final class RemoteAudioFile: PlaybackSource {
 
         /// The range ended early (end of file, read error): nothing more will come. Whether to start the node with what
         /// is queued, and whether the track is already over (nothing queued at all)
-        fileprivate func endEarly() -> (ready: Bool, done: Bool) {
+        private func endEarly() -> (ready: Bool, done: Bool) {
             lock.withLock {
                 finished = true
                 if cancelled { return (false, false) }
@@ -378,14 +393,51 @@ final class RemoteAudioFile: PlaybackSource {
                 return (true, false)
             }
         }
+
+        /// Fills buffers of `format` with `read` (frames it gave, 0 at the end) and schedules them on `node`, `frames` in all.
+        /// Runs on the caller's queue until the last buffer is queued, the read fails or `cancel()`.
+        func run(on node: AVAudioPlayerNode, format: AVAudioFormat, frames: AVAudioFrameCount,
+                 read: (AVAudioPCMBuffer) throws -> AVAudioFrameCount,
+                 ready: @escaping () -> Void, starved: @escaping () -> Void,
+                 done: @escaping () -> Void, failed: (Error) -> Void) {
+            var remaining = frames
+            var error: Error?
+            while remaining > 0 {
+                credits.wait()
+                if isCancelled { return }
+                let want = min(RemoteAudioFile.chunkFrames, remaining)
+                guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: want) else { break }
+                buffer.frameLength = want // the buffer list's byte sizes follow frameLength
+                let got: AVAudioFrameCount
+                do { got = try read(buffer) } catch let readError { error = readError; break }
+                if isCancelled { return }
+                guard got > 0 else { break }
+                buffer.frameLength = got
+                remaining -= min(remaining, got)
+                let last = remaining == 0
+                let queued = MacAmpObjC.scheduleBuffer(on: node, buffer: buffer) { [self] in
+                    switch played() {
+                    case .playing: break
+                    case .starved: starved()
+                    case .done: done()
+                    }
+                }
+                guard queued else { break }
+                if scheduled(last: last) { ready() }
+            }
+            guard remaining > 0, !isCancelled else { return }
+            if let error { failed(error) }
+            // Shorter than its length said, or the source gave up: end with what is queued
+            let end = endEarly()
+            if end.ready { ready() }
+            if end.done { done() }
+        }
     }
 
     fileprivate enum PlayedState { case playing, starved, done }
 
-    /// Decodes frames [start, start + frames) and schedules them on `node` a few seconds ahead of playback.
-    /// `ready`: enough is queued, the node can play; `starved`: it ran dry mid-way (network), pause it until `ready`;
-    /// `done`: the last frame was heard; `failed`: the network gave up (`done` follows once the queued audio is heard).
-    /// All of them come on an arbitrary thread.
+    /// Decodes frames [start, start + frames) and schedules them on `node` a few seconds ahead of playback
+    /// (`failed`: the network gave up)
     func schedule(on node: AVAudioPlayerNode, from start: AVAudioFramePosition, frames: AVAudioFrameCount,
                   ready: @escaping () -> Void, starved: @escaping () -> Void,
                   done: @escaping () -> Void, failed: @escaping (Error) -> Void) -> Feed {
@@ -393,36 +445,13 @@ final class RemoteAudioFile: PlaybackSource {
         let format = processingFormat
         queue.async { [self] in
             var status = ExtAudioFileSeek(extFile, start)
-            var remaining = frames
-            while status == noErr, remaining > 0 {
-                feed.credits.wait()
-                if feed.isCancelled { return }
-                let want = min(Self.chunkFrames, remaining)
-                guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: want) else { break }
-                buffer.frameLength = want // the buffer list's byte sizes follow frameLength
-                var got = want
+            feed.run(on: node, format: format, frames: frames, read: { buffer in
+                guard status == noErr else { throw RemoteReadError.unreadable(status) }
+                var got = buffer.frameLength
                 status = ExtAudioFileRead(extFile, &got, buffer.mutableAudioBufferList)
-                if feed.isCancelled { return }
-                guard status == noErr, got > 0 else { break }
-                buffer.frameLength = got
-                remaining -= min(remaining, got)
-                let last = remaining == 0
-                let queued = MacAmpObjC.scheduleBuffer(on: node, buffer: buffer) {
-                    switch feed.played() {
-                    case .playing: break
-                    case .starved: starved()
-                    case .done: done()
-                    }
-                }
-                guard queued else { break }
-                if feed.scheduled(last: last) { ready() }
-            }
-            guard remaining > 0, !feed.isCancelled else { return }
-            if status != noErr { failed(RemoteReadError.unreadable(status)) }
-            // Shorter than its length said, or the network gave up: end with what is queued
-            let end = feed.endEarly()
-            if end.ready { ready() }
-            if end.done { done() }
+                guard status == noErr else { throw RemoteReadError.unreadable(status) }
+                return got
+            }, ready: ready, starved: starved, done: done, failed: failed)
         }
         return feed
     }

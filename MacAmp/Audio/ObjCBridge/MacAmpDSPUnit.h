@@ -11,6 +11,20 @@ enum {
     MacAmpDSPRingDataOffset = 4096,
 };
 
+/// Ring a plug-in writes the sound of its own playlist entry into (`audio.source`, plugins/SDK.md). Offsets in bytes;
+/// the header fields up to `frames` and the data offset are the DSP ring's.
+enum {
+    MacAmpSourceRingMagic = 0x5253414D, // "MASR" read as little-endian bytes
+    MacAmpSourceRingVersion = 1,
+    MacAmpSourceRingWrittenOffset = 64,
+    MacAmpSourceRingReadOffset = 128,
+    MacAmpSourceRingEndedOffset = 192,
+};
+
+/// Counters shared with a plug-in process: Swift has no C11 atomics before macOS 15
+static inline uint64_t MacAmpRingLoad(const uint64_t *counter) { return __atomic_load_n(counter, __ATOMIC_ACQUIRE); }
+static inline void MacAmpRingStore(uint64_t *counter, uint64_t value) { __atomic_store_n(counter, value, __ATOMIC_RELEASE); }
+
 /// A DSP/Effect plug-in in the engine's chain. Every block goes into the ring's `in` half; what comes out is the
 /// plug-in's `out` half `latency` frames later, or the same frames unprocessed when the plug-in hasn't done them in
 /// time (slow, crashed, not started): the sound never stops or shifts. The render path takes no locks and allocates

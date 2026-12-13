@@ -34,7 +34,7 @@ extension GeneralPluginHost {
         }
         /// A playlist entry as plug-ins see it; `index` counts from 1
         func entry(_ track: TrackItem, index: Int) -> Track {
-            let stream = !track.url.isFileURL && !RemoteTrack.isTrack(track.url)
+            let stream = track.url.isRadioStream
             return Track(url: track.url, title: track.title, artist: track.artist, album: nil,
                          duration: track.duration, index: index, stream: stream, file: localFile(track.url))
         }
@@ -90,6 +90,10 @@ extension GeneralPluginHost {
                 if let folder { engine.attachPluginDSP(folder: folder, ready: ready) } else { engine.detachPluginDSP() }
             },
             flushAudio: { [weak coordinator] in coordinator?.audioEngine.flushPluginDSP() },
+            addEntry: { [weak coordinator] in
+                coordinator?.playlist.add(tracks: [$0])
+                coordinator?.plView.needsDisplay = true
+            },
             player: PlayerActions(
                 playIndex: { [weak coordinator] index in
                     guard let coordinator, coordinator.playlist.tracks.indices.contains(index - 1) else { return false }
@@ -99,7 +103,7 @@ extension GeneralPluginHost {
                 format: { [weak coordinator] url in
                     guard let engine = coordinator?.audioEngine, let meta = engine.currentMetadata, meta.url == url else { return nil }
                     // The engine keeps a file's exact rate; a stream has only the kHz its server announced
-                    let rate = url.isFileURL ? Int(engine.sampleRate.rounded()) : meta.sampleRate * 1000
+                    let rate = url.isRadioStream ? meta.sampleRate * 1000 : Int(engine.sampleRate.rounded())
                     return (meta.bitrate, rate, meta.audioMode == .mono ? 1 : 2)
                 },
                 options: { [weak coordinator] in (coordinator?.playlist.isShuffle ?? false, coordinator?.playlist.isRepeat ?? false) },
