@@ -247,6 +247,15 @@ public class PlayerCoordinator: NSObject, NSWindowDelegate {
 
         audioEngine.onVolumeUpdate = { [weak self] value in self?.generalPlugins.volumeChanged(value) }
         audioEngine.trackGainFor = { [weak self] in await self?.generalPlugins.prepare($0) ?? 0 }
+        audioEngine.pluginSourceFor = { [weak self] url, rate in
+            try MainActor.assumeIsolated {
+                guard let self else { throw PluginSourceError.notRunning(PluginAudioSource.pluginID(of: url) ?? "") }
+                // A bookmark adds the entry again without its length: the copy the plug-in added has it
+                let copies = self.playlist.tracks.filter { $0.url == url }
+                guard let track = copies.first(where: { $0.duration > 0 }) ?? copies.first else { throw PluginSourceError.noLength }
+                return try self.generalPlugins.audioSource(for: track, rate: rate)
+            }
+        }
         playlist.onTracksChanged = { [weak self] in self?.generalPlugins.playlistChanged() }
         // @Published sends before the value is stored: plug-ins read it on the next turn of the run loop
         Publishers.CombineLatest(playlist.$isShuffle, playlist.$isRepeat).dropFirst().removeDuplicates(by: ==)
@@ -335,6 +344,7 @@ public class PlayerCoordinator: NSObject, NSWindowDelegate {
             let action = PlayerCoordinator.actionAfterTrackEnd(stopAfterCurrent: self.stopAfterCurrent,
                                                                manualAdvance: self.persistence.state.manualPlaylistAdvance,
                                                                isRepeat: self.playlist.isRepeat)
+            guard PluginAudioSource.canCrossfade(from: self.playlist.currentTrack?.url, to: self.playlist.peekNext?.url) else { return false }
             // A CUE album plays continuously (live / gapless albums), so its tracks don't crossfade
             return action == .advance && self.playlist.hasNext && self.playlist.currentTrack?.url.playbackRange == nil
         }

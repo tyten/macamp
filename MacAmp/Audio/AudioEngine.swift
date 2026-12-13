@@ -35,6 +35,8 @@ public class AudioEngine {
     var gainPath: String?
     /// Asked for a file's level in dB before it plays (plug-ins answer it); nil or 0 = as recorded
     public var trackGainFor: ((URL) async -> Double)?
+    /// The sound of a plug-in's `plugin://` entry at this rate; throws a PluginSourceError when it can't play
+    var pluginSourceFor: ((URL, Double) throws -> PluginAudioSource)?
     let streamNode = AVAudioPlayerNode()
     let sourceMixer = AVAudioMixerNode()
     let eqNode = AVAudioUnitEQ(numberOfBands: 10)
@@ -106,6 +108,7 @@ public class AudioEngine {
     public internal(set) var status: PlayerStatus = .stopped {
         didSet {
             if oldValue != status {
+                (audioFile as? PluginAudioSource)?.isPlaying = status == .playing
                 updatePlaybackActivity()
                 updateAnalysisTap()
                 onStatusUpdate?(status)
@@ -420,8 +423,12 @@ public class AudioEngine {
         // A Subsonic / media server track is read over the network as it plays; a type only a plug-in decodes, or a server
         // without Range requests, plays from a downloaded copy. The old track keeps playing while it opens.
         var url = url
-        var remote: RemoteAudioFile?
-        if RemoteTrack.isTrack(url) {
+        var remote: FedSource?
+        if PluginAudioSource.isEntry(url) {
+            let rate = engine.outputNode.outputFormat(forBus: AudioNodeBus.main).sampleRate
+            guard let open = pluginSourceFor else { throw PluginSourceError.notRunning(PluginAudioSource.pluginID(of: url) ?? "") }
+            remote = try open(url, rate > 0 ? rate : AppConstants.Audio.defaultSampleRate)
+        } else if RemoteTrack.isTrack(url) {
             remote = try await RemoteTrack.open(url)
             guard loadToken == loadGeneration else { throw CancellationError() }
             if remote == nil {
@@ -562,8 +569,9 @@ public class AudioEngine {
     }
 
     /// A network file becomes the current track: the whole file, its tags if it has them (else the playlist's)
-    private func useRemoteFile(_ file: RemoteAudioFile, url: URL) -> TrackMetadata {
+    private func useRemoteFile(_ file: FedSource, url: URL) -> TrackMetadata {
         audioFile = file
+        (file as? PluginAudioSource)?.isPlaying = status == .playing
         sampleRate = file.processingFormat.sampleRate
         trackGain = 1
         gainPath = nil

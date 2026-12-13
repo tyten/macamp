@@ -6,6 +6,7 @@ import Network
 import UniformTypeIdentifiers
 import SwiftUI
 import CGoom
+import MacAmpObjC
 @testable import MacAmp
 
 func pluginTests() {
@@ -842,8 +843,8 @@ func pluginTests() {
             try? FileManager.default.removeItem(at: root)
         }
 
-        let expectedSupports = ["player", "settings", "settings.number", "cache", "track.file", "errors", "window", "window.lines", "notify", "track.gain", "playlist.read", "settings.qr", "player.options", "player.eq", "skin.colors", "window.skin"]
-        assertEqual(PluginCapability.supportedNames(for: .general), expectedSupports, "Capability table matches 0.16 stable list")
+        let expectedSupports = ["player", "settings", "settings.number", "cache", "track.file", "errors", "window", "window.lines", "notify", "track.gain", "playlist.read", "settings.qr", "player.options", "player.eq", "skin.colors", "window.skin", "audio.source"]
+        assertEqual(PluginCapability.supportedNames(for: .general), expectedSupports, "Capability table matches 0.18 stable list")
         assertEqual(Set(PluginErrorCode.allCases.map(\.rawValue)),
                     ["unknown_command", "unsupported", "invalid", "not_found", "limit", "denied"],
                     "All 6 error codes defined")
@@ -1022,6 +1023,145 @@ func pluginTests() {
                    "A seek flushes the unit and tells the plug-in")
         dspHost.setEnabled(dspPlugin, false)
         assertTrue(attached.count == 2 && attached[1] == nil, "Turned off: out of the chain (\(attached))")
+
+        // audio.source: a plug-in's own plugin:// entries; each run of the player gets a ring, source_play and source_stop
+        let sourceLog = root.appendingPathComponent("source-events.log")
+        let sourceID = "com.macamp.tests.c44.source"
+        let sourceBundle = try makeBundle(name: "Source", script: """
+        #!/bin/sh
+        while IFS= read -r line; do
+          printf '%s\\n' "$line" >> '\(sourceLog.path)'
+          case "$line" in
+            *'"event":"hello"'*)
+              printf '%s\\n' '{"cmd":"enqueue","url":"plugin://\(sourceID)/song%201","title":"Song","artist":"Band","duration":180}'
+              printf '%s\\n' '{"cmd":"enqueue","url":"plugin://com.macamp.tests.c44.other/x","duration":5,"req":"foreign"}'
+              printf '%s\\n' '{"cmd":"enqueue","url":"plugin://\(sourceID)/x","req":"length"}'
+              printf '%s\\n' '{"cmd":"enqueue","url":"plugin://\(sourceID)/","duration":5,"req":"item"}'
+              ;;
+            *'"event":"quit"'*) exit 0 ;;
+          esac
+        done
+        """, api: 1)
+        guard let sourcePlugin = PluginManager.readGeneral(sourceBundle) else { assertTrue(false, "Source bundle read"); return }
+        var sourceEntries: [TrackItem] = []
+        var sourceActions = GeneralPluginHost.Actions(
+            offline: { true }, track: { nil }, playback: { (.playing, 0) }, volume: { 50 },
+            play: {}, pause: {}, stop: {}, next: {}, previous: {}, seek: { _ in }, fadeout: {},
+            stopAfterCurrent: { _ in }, setVolume: { _ in }, enqueue: { _ in }, status: { _ in })
+        sourceActions.addEntry = { sourceEntries.append($0) }
+        let sourceHost = GeneralPluginHost(actions: sourceActions)
+        let sourceCache = GeneralPluginHost.cacheFolder(for: sourceID)
+        try FileManager.default.createDirectory(at: sourceCache, withIntermediateDirectories: true)
+        try Data([1]).write(to: sourceCache.appendingPathComponent("source-left.ring"))
+        try Data([1]).write(to: sourceCache.appendingPathComponent("keep.txt"))
+        sourceHost.setEnabled(sourcePlugin, true)
+        assertTrue(!FileManager.default.fileExists(atPath: sourceCache.appendingPathComponent("source-left.ring").path)
+                   && FileManager.default.fileExists(atPath: sourceCache.appendingPathComponent("keep.txt").path),
+                   "A plug-in starting: rings a crashed MacAmp left are removed, its other files stay")
+        func sourceEvents(_ name: String) -> [[String: Any]] { readJSONLines(sourceLog).filter { $0["event"] as? String == name } }
+        func sourceError(_ body: () throws -> Void) -> PluginSourceError? {
+            do { try body(); return nil } catch { return error as? PluginSourceError }
+        }
+        assertTrue(spinRunLoop(until: { sourceEvents("error").count == 3 }, timeout: 3), "The bad entries are refused")
+        assertTrue((sourceEvents("hello").first?["supports"] as? [String])?.contains("audio.source") == true,
+                   "hello.supports lists audio.source for a General Purpose plug-in")
+        assertEqual(Set(sourceEvents("error").compactMap { $0["code"] as? String == "invalid" ? $0["req"] as? String : nil }),
+                    ["foreign", "length", "item"], "Only its own entry, with a length and an item")
+        let entry = sourceEntries.first
+        assertTrue(sourceEntries.count == 1 && entry?.url.absoluteString == "plugin://\(sourceID)/song%201" && entry?.title == "Song"
+                   && entry?.artist == "Band" && entry?.duration == 180, "The entry keeps its title, artist and length")
+        assertTrue(entry?.url.isRadioStream == false && URL(string: "https://example.com/live")!.isRadioStream,
+                   "A plug-in's entry is not a radio stream")
+        if let entry, let source = try? sourceHost.audioSource(for: entry, rate: 48_000) {
+            assertEqual(source.length, 180 * 48_000, "Its length is the entry's")
+            let feed = source.schedule(on: AVAudioPlayerNode(), from: 30 * 48_000, frames: 48_000,
+                                       ready: {}, starved: {}, done: {}, failed: { _ in })
+            assertTrue(spinRunLoop(until: { !sourceEvents("source_play").isEmpty }, timeout: 3), "source_play reaches the plug-in")
+            let play = sourceEvents("source_play").first ?? [:]
+            let ringPath = play["path"] as? String ?? ""
+            assertTrue(play["url"] as? String == entry.url.absoluteString && play["position"] as? Double == 30
+                       && play["rate"] as? Double == 48_000 && PluginManager.strictInt(play["channels"]) == 2
+                       && play["format"] as? String == "f32" && PluginManager.strictInt(play["frames"]) == PluginAudioSource.ringFrames
+                       && play["paused"] as? Bool == true,
+                       "source_play: the entry, where to start, the ring, and that the player doesn't play yet (\(play))")
+            assertTrue(ringPath.hasPrefix(GeneralPluginHost.cacheFolder(for: sourcePlugin.id).path) && FileManager.default.fileExists(atPath: ringPath),
+                       "The ring is in the plug-in's cache folder")
+            feed.cancel()
+            assertTrue(spinRunLoop(until: { sourceEvents("source_stop").contains { $0["path"] as? String == ringPath } }, timeout: 3),
+                       "A stopped run sends source_stop for its ring")
+            assertTrue(!FileManager.default.fileExists(atPath: ringPath), "The ring file goes with its run")
+            source.isPlaying = true
+            let playing = source.schedule(on: AVAudioPlayerNode(), from: 0, frames: 48_000, ready: {}, starved: {}, done: {}, failed: { _ in })
+            assertTrue(spinRunLoop(until: { sourceEvents("source_play").count == 2 }, timeout: 3)
+                       && sourceEvents("source_play").last?["paused"] as? Bool == false, "While the player plays: paused is false")
+            playing.cancel()
+            let lengthless = TrackItem(url: entry.url, title: entry.title, duration: 0)
+            assertEqual(sourceError { _ = try sourceHost.audioSource(for: lengthless, rate: 48_000) }, .noLength,
+                       "An entry without its length (a bookmark) says so, not that the plug-in isn't running")
+        } else {
+            assertTrue(false, "A running plug-in's entry has a source")
+        }
+        sourceHost.setEnabled(sourcePlugin, false)
+        assertTrue(spinRunLoop(until: { entry.map { e in sourceError { _ = try sourceHost.audioSource(for: e, rate: 48_000) } == .notRunning(sourceID) } ?? true }, timeout: 2),
+                   "No source once the plug-in has quit")
+        let mine = URL(string: "plugin://\(sourceID)/a")!, file = URL(fileURLWithPath: "/tmp/a.mp3")
+        assertTrue(!PluginAudioSource.canCrossfade(from: mine, to: URL(string: "plugin://\(sourceID.uppercased())/b")!)
+                   && !PluginAudioSource.canCrossfade(from: mine, to: nil)
+                   && PluginAudioSource.canCrossfade(from: mine, to: file) && PluginAudioSource.canCrossfade(from: file, to: mine)
+                   && PluginAudioSource.canCrossfade(from: mine, to: URL(string: "plugin://com.other/b")!),
+                   "No crossfade between two entries of one plug-in, nor into a next track not known yet")
+
+        // The ring as a plug-in writes it (plugins/SDK.md): frames in, a channel each out, the end, a bad counter, a cancel
+        let ringFolder = root.appendingPathComponent("ring", isDirectory: true)
+        var ring = SourceRing(folder: ringFolder, rate: 48_000, channels: 2, frames: 8)
+        let ringSize = Int(MacAmpDSPRingDataOffset) + 8 * 2 * MemoryLayout<Float>.size
+        let ringFD = ring.map { open($0.path, O_RDWR) } ?? -1
+        if let path = ring?.path, ringFD >= 0, let map = mmap(nil, ringSize, PROT_READ | PROT_WRITE, MAP_SHARED, ringFD, 0),
+           map != UnsafeMutableRawPointer(bitPattern: -1) {
+            close(ringFD)
+            defer { munmap(map, ringSize) }
+            let header = map.assumingMemoryBound(to: UInt32.self)
+            assertEqual((0..<5).map { header[$0] }, [UInt32(MacAmpSourceRingMagic), 1, 48_000, 2, 8], "Header: magic, version, rate, channels, frames")
+            func counter(_ offset: Int) -> UnsafeMutablePointer<UInt64> { map.advanced(by: offset).assumingMemoryBound(to: UInt64.self) }
+            let samples = map.advanced(by: Int(MacAmpDSPRingDataOffset)).assumingMemoryBound(to: Float.self)
+            var written: UInt64 = 0
+            func write(_ frames: [(Float, Float)]) {
+                for (left, right) in frames {
+                    let at = Int(written % 8) * 2
+                    (samples[at], samples[at + 1]) = (left, right)
+                    written += 1
+                }
+                MacAmpRingStore(counter(Int(MacAmpSourceRingWrittenOffset)), written)
+            }
+            let buffer = AVAudioPCMBuffer(pcmFormat: AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!, frameCapacity: 4)!
+            let feed = RemoteAudioFile.Feed()
+            func read() -> [Float]? {
+                buffer.frameLength = 4
+                guard let ring, let count = try? ring.read(into: buffer, feed: feed), let out = buffer.floatChannelData else { return nil }
+                return (0..<Int(count)).flatMap { [out[0][$0], out[1][$0]] }
+            }
+            write([(1, -1), (2, -2), (3, -3), (4, -4), (5, -5), (.nan, 6)])
+            assertEqual(read(), [1, -1, 2, -2, 3, -3, 4, -4], "Four frames come out a channel each")
+            assertEqual(MacAmpRingLoad(counter(Int(MacAmpSourceRingReadOffset))), 4, "read tells the plug-in what MacAmp took")
+            write([(7, -7), (8, -8), (9, -9)])
+            assertEqual(read(), [5, -5, 0, 6, 7, -7, 8, -8], "Across the end of the ring; a NaN comes out silent")
+            MacAmpRingStore(counter(Int(MacAmpSourceRingEndedOffset)), 1)
+            assertEqual(read(), [9, -9], "Once ended: what is left")
+            assertEqual(read(), [], "Then nothing: the track is over")
+            MacAmpRingStore(counter(Int(MacAmpSourceRingWrittenOffset)), 100)
+            assertTrue(read() == nil, "A plug-in that writes past the ring fails the run")
+            MacAmpRingStore(counter(Int(MacAmpSourceRingWrittenOffset)), written)
+            MacAmpRingStore(counter(Int(MacAmpSourceRingEndedOffset)), 0)
+            truncate(path, 0) // what open(path, "w+b") does in Python
+            assertTrue(read() == nil, "A ring file the plug-in truncated fails the run instead of crashing MacAmp")
+            truncate(path, off_t(ringSize))
+            feed.cancel()
+            assertEqual(read(), [], "A cancelled run stops waiting for frames")
+            ring = nil
+            assertTrue(!FileManager.default.fileExists(atPath: path), "The ring file goes with the ring")
+        } else {
+            assertTrue(false, "The ring maps from the plug-in's side")
+        }
 
         // window.skin: the plug-in's own skinned window, its controls bound to its settings
         let skinLog = root.appendingPathComponent("skin-events.log")

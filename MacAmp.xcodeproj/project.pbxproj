@@ -174,6 +174,8 @@
 		E6C2B3D4F5061728394A5B6C /* GeneralPlugins+Audio.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6C2B3D4F5061728394A5B6D /* GeneralPlugins+Audio.swift */; };
 		AA22EE812748BEDF09E2567B /* GeneralPlugins+Log.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAB072DB4A8D06354FCD1EE0 /* GeneralPlugins+Log.swift */; };
 		AA0D5C1E0000000000000F01 /* UpdaterCore in Frameworks */ = {isa = PBXBuildFile; productRef = AA0D5C1E0000000000000F02 /* UpdaterCore */; };
+		6C99FCE95B994514A10BDB54 /* PluginAudioSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = B21FE6222C9C49E5B6BFD27F /* PluginAudioSource.swift */; };
+		E16A643338BB4C949896CE33 /* GeneralPlugins+Source.swift in Sources */ = {isa = PBXBuildFile; fileRef = E936A5727F5C44BBBFE16093 /* GeneralPlugins+Source.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -343,6 +345,8 @@
 		AA6F2D3C4E5071829304B5C6 /* GeneralPlugins+Gain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GeneralPlugins+Gain.swift"; sourceTree = "<group>"; };
 		E6C2B3D4F5061728394A5B6D /* GeneralPlugins+Audio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GeneralPlugins+Audio.swift"; sourceTree = "<group>"; };
 		AAB072DB4A8D06354FCD1EE0 /* GeneralPlugins+Log.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GeneralPlugins+Log.swift"; sourceTree = "<group>"; };
+		B21FE6222C9C49E5B6BFD27F /* PluginAudioSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginAudioSource.swift; sourceTree = "<group>"; };
+		E936A5727F5C44BBBFE16093 /* GeneralPlugins+Source.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GeneralPlugins+Source.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -493,6 +497,7 @@
 				AAB072DB4A8D06354FCD1EE0 /* GeneralPlugins+Log.swift */,
 				AA6F2D3C4E5071829304B5C6 /* GeneralPlugins+Gain.swift */,
 				E6C2B3D4F5061728394A5B6D /* GeneralPlugins+Audio.swift */,
+				E936A5727F5C44BBBFE16093 /* GeneralPlugins+Source.swift */,
 				AA8B2E3F40516273849506B7 /* GeneralPlugins+Playlist.swift */,
 				AA8B2E3F40516273849506C9 /* GeneralPlugins+Player.swift */,
 );
@@ -534,6 +539,7 @@
 				AA8B5E78CF277801E816F50D /* AudioEngine+Visualizer.swift */,
 				AA595F7F173541779785BEAC /* AudioEngine+Streaming.swift */,
 				E7B06750D442BB58F446C449 /* RemoteAudioFile.swift */,
+				B21FE6222C9C49E5B6BFD27F /* PluginAudioSource.swift */,
 				AAF1D06155639CF3C90A4A8A /* AudioEngine+Fades.swift */,
 				AA7BF67E37896AD7D2AA9A5A /* AudioEngine+DSP.swift */,
 				AA6A102410F6FA9BAFF9A616 /* AudioEngine+Output.swift */,
@@ -1002,6 +1008,7 @@
 				AAAA95776730F60F65B4C873 /* AudioEngine+Visualizer.swift in Sources */,
 				AAE8FCD312257E8E5AA16E41 /* AudioEngine+Streaming.swift in Sources */,
 				093FEDF6956D57AA4A719A7F /* RemoteAudioFile.swift in Sources */,
+				6C99FCE95B994514A10BDB54 /* PluginAudioSource.swift in Sources */,
 				AAC5CC732173C1F93177A858 /* AudioEngine+Fades.swift in Sources */,
 				AA4568F8B70B141ADB8C15FF /* AudioEngine+DSP.swift in Sources */,
 				AAE26407EEE7CC1F86832F98 /* AudioEngine+Output.swift in Sources */,
@@ -1038,6 +1045,7 @@
 				AA22EE812748BEDF09E2567B /* GeneralPlugins+Log.swift in Sources */,
 				AA5E1C2B3D4F60718293A4B5 /* GeneralPlugins+Gain.swift in Sources */,
 				E6C2B3D4F5061728394A5B6C /* GeneralPlugins+Audio.swift in Sources */,
+				E16A643338BB4C949896CE33 /* GeneralPlugins+Source.swift in Sources */,
 				AA7A1D2E3F405162738495A6 /* GeneralPlugins+Playlist.swift in Sources */,
 				AA7A1D2E3F405162738495B8 /* GeneralPlugins+Player.swift in Sources */,
 );

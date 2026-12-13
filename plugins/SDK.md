@@ -171,6 +171,7 @@ MacAmp's plug-in contract follows six rules:
 | `skin.colors` | `skin` event: semantic hex colour palette of the active skin (since 0.15) |
 | `audio.process` | `dsp` plug-ins only: `audio_subscribe` / `audio_unsubscribe` commands, `audio_ready` / `audio_flush` events — the plug-in changes the sound MacAmp plays (since 0.16) |
 | `window.skin` | Its own skinned window from `Contents/Resources/skin.json`, its controls bound to the plug-in's settings; `skin_text` fills its text fields (section 4b, since 0.16) |
+| `audio.source` | `enqueue` of the plug-in's own `plugin://` entries and `source_play` / `source_stop` events: the plug-in makes the sound of an entry and MacAmp plays it like a file (section 4c, since 0.18) |
 
 ### Reserved names (`planned` — returns `unsupported` today)
 
@@ -223,7 +224,7 @@ Who gets what, and how often:
   `playlist` event only to plug-ins that require `playlist.read`.
 - Data that changes continuously (spectrum, audio) will come by subscription at a rate the plug-in asks for; the
   names are reserved (`vis.data`, `audio.tap`). The sound itself goes to a `dsp` plug-in through shared memory, not
-  through events (`audio.process`, section 4a).
+  through events (`audio.process`, section 4a), and comes from a plug-in the same way (`audio.source`, section 4c).
 
 **Events (MacAmp → plug-in)**
 
@@ -243,6 +244,8 @@ Who gets what, and how often:
 | `window_click` | The user clicks a line in a plug-in window | — |
 | `audio_ready` | A `dsp` plug-in's ring is ready (after `audio_subscribe`, and again with a new ring when the format changes) | — |
 | `audio_flush` | The user seeked: what the plug-in's filters remember belongs to the old position | — |
+| `source_play` | One of the plug-in's own `plugin://` entries starts playing, or the user seeked in it: a new ring to write its sound into | — |
+| `source_stop` | MacAmp has stopped reading that ring | — |
 | `error` | MacAmp refused a command | — |
 | `quit` | The plug-in is about to stop | exit, up to 1 s |
 
@@ -256,7 +259,7 @@ Who gets what, and how often:
 | `volume` | Sets the volume slider |
 | `options`, `balance` | Turns shuffle / repeat on or off, sets the balance slider |
 | `eq` | Turns the EQ or Auto on or off, applies a preset |
-| `enqueue` | Adds a file or stream to the end of the playlist |
+| `enqueue` | Adds a file, a stream or one of the plug-in's own `plugin://` entries to the end of the playlist |
 | `status` | Shows a short text in the main window's song title |
 | `get` | Sends `track`, `state`, `volume`, `options`, `balance` and `eq` again (and `playlist` to its readers) |
 | `setting` | Saves one of the plug-in's own settings |
@@ -388,6 +391,62 @@ Enhancer's and Sleep Timer's skins are drawn in FigCraft: each `skin/build_skin_
 `tools/figcraft_skin.py`. Its title bar (pin stripes, nameplate, title keys, `titleInactive`) is the same code the
 MacAmp Graphite player skin draws its own title bars with, so the plug-in windows match it. Sleep Timer (`gen_sleep`) is the small example with `text` and `skin_text`.
 
+## 4c. Sound from a plug-in (`audio.source`)
+
+A plug-in that gets music from somewhere MacAmp can't read (a service, a device, a synthesizer) adds it to the playlist
+as its own entries and makes their sound when they play. MacAmp plays it like a file: the time and length show, seeking
+works, and the sound goes through the EQ, the DSP/Effect plug-in, the visualizers and the output like any other.
+
+```json
+{"cmd":"enqueue","url":"plugin://com.example.macamp.synth/patch%2012","title":"Patch 12","artist":"Synth","duration":180}
+{"event":"source_play","url":"plugin://com.example.macamp.synth/patch%2012","position":42.5,"path":"…/source-….ring","rate":48000,"channels":2,"format":"f32","frames":131072,"paused":false}
+{"event":"source_stop","url":"plugin://com.example.macamp.synth/patch%2012","path":"…/source-….ring"}
+```
+
+- The entry: `plugin://`, the plug-in's own `CFBundleIdentifier` as the host, then any item name of yours
+  (percent-encoded). `duration` is the track's length; MacAmp plays that much and no more.
+- `source_play`: the entry starts at `position` seconds (not `0` after a seek or a resumed session). Map the ring at
+  `path` (in `hello.cache`) and write the sound from there, at `rate` and with `channels`, even if your source has
+  another format: convert it (AVAudioConverter). A new `source_play` replaces the one before it: stop writing the old
+  ring. `paused` is `true` when MacAmp isn't playing (a seek while paused, a resumed session): get ready at `position`;
+  a live source writes nothing until a `state` event with `playing`, one that can wait may fill the ring.
+- `source_stop`: MacAmp has what it needs from the ring at `path` and deletes it; stop writing it. It comes when the
+  track ends, is stopped or changes, and before the `source_play` of a seek. Ignore one whose `path` you have already
+  left.
+- Pause: MacAmp stops reading, the ring fills up and you wait. A live source that can't wait pauses itself on the
+  `state` event (`paused`) and goes on with `playing`.
+- If the plug-in isn't running, the entry doesn't play ("Plug-in: … isn't running"). If no frames come for 10 seconds
+  while MacAmp plays and has nothing left (60 seconds before a run's first frame), the track ends. A paused player
+  never times out.
+- MacAmp keeps the entry's `duration` from your `enqueue`; a bookmark or a typed address doesn't, so the copy you added
+  is what plays. Crossfade doesn't overlap two of your entries: you make one sound at a time.
+
+**The ring file** (`mmap` it read-write, `MAP_SHARED`). Open the file MacAmp made as it is, never create or truncate it
+(Python: `open(path, "r+b")`, not `"w+b"`): MacAmp fails a run whose file got shorter. Little-endian; offsets in bytes:
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | UInt32 | magic `0x5253414D` (`MASR`) |
+| 4 | UInt32 | version, `1` |
+| 8 | UInt32 | sample rate, Hz |
+| 12 | UInt32 | channels (`2`) |
+| 16 | UInt32 | `frames`: frames the ring holds, a power of two |
+| 64 | UInt64 | `written`: frames the plug-in has written so far (only the plug-in writes it) |
+| 128 | UInt64 | `read`: frames MacAmp has taken (only MacAmp writes it) |
+| 192 | UInt64 | `ended`: not `0` once the plug-in has written its last frame (only the plug-in writes it) |
+| 4096 | Float32 × frames × channels | the sound, interleaved |
+
+Frame number `n` (counting from 0 at `position`) is at index `n % frames`. The loop:
+
+1. Free room is `frames - (written - read)` (read `read` first, then a memory barrier). Never write more: MacAmp fails a
+   run whose `written` gets ahead of `read` by more than `frames`.
+2. Write the frames at their indexes, then a memory barrier, then store the new `written`.
+3. No room: sleep a few milliseconds and look again.
+4. The source ended before `duration`: memory barrier, then store `ended = 1`. MacAmp plays what is left and goes on.
+
+MacAmp asks for about 0.4 s at a time and keeps up to ~9 s ahead of what is heard, so a source that is faster than real
+time fills the ring and then waits, and a live one is heard about a second after it is written.
+
 ---
 
 ## 5. Events: MacAmp to plug-in
@@ -422,7 +481,7 @@ MacAmp Graphite player skin draws its own title bars with, so the plug-in window
   `title` and usually an empty `artist`. Do not build "artist - title" without checking for empty parts.
 - `duration` (number): track duration in seconds (`0` if unknown).
 - `index` (int): 1-based playlist index.
-- `stream` (bool): `true` for radio streams, `false` for local files and Subsonic tracks.
+- `stream` (bool): `true` for radio streams, `false` for local files, Subsonic tracks and plug-ins' `plugin://` entries.
 - `bitrate` (int, kbps), `sampleRate` (int, Hz), `channels` (int, `1` mono, `2` stereo), since 0.14: the format of the
   loaded track, what the main window shows; present only while this track is the one loaded (a track selected while
   stopped before it ever played has none). A stream reports the kHz its server announced (`sampleRate` 44000 or 22000).
@@ -543,7 +602,9 @@ Every command may optionally include `"req"` (string ≤ 64 chars or integer) fo
 - `eq` (capability `player.eq`): `on` and/or `auto` (strict bools) and/or `preset` (a name from the `eq` event; a
   saved preset wins over a built-in one with the same name); at least one. The equalizer window follows as if clicked,
   and an `eq` event comes back when something changed. An unknown preset name answers `not_found`.
-- `enqueue`: `url` string — only an existing, non-directory `file://` URL or an `http://` / `https://` URL.
+- `enqueue`: `url` string — only an existing, non-directory `file://` URL, an `http://` / `https://` URL, or
+  (capability `audio.source`) `plugin://<the plug-in's CFBundleIdentifier>/<item>` with `duration` (seconds, more
+  than 0) and optional `title` and `artist` strings (truncated to 200 characters; `title` defaults to the item).
 - `status`: non-empty string shown temporarily in the main window marquee (truncated to 200 characters).
 - `skin_text` (capability `window.skin`): `id` of a `text` control in the plug-in's `skin.json`, `text` string
   (truncated to 200 characters); `not_found` without such a control (section 4b).
@@ -893,7 +954,7 @@ A `--script` file contains one JSON object per line. Each line is one of:
 - Plug-in windows render ready-made scrollable line lists styled with the skin's playlist colors, or the plug-in's own
   skin (`window.skin`) with sliders, toggles and choices bound to its settings and text it sets. Drawing at run time,
   text input fields and other controls are not stable yet (see reserved `planned` names above). Sound goes only to `dsp`
-  plug-ins, only through the ring.
+  plug-ins and comes only from a plug-in's own `plugin://` entries, only through rings.
 - Never assume periodic position ticks; track elapsed time locally only while playing and visible.
 - Never load libraries into MacAmp or write outside your `hello.cache` / explicitly configured user paths.
 - Never send undeclared user data over the network; always honor `offline: true`.
