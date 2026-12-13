@@ -258,6 +258,7 @@ final class GeneralPluginHost {
         guard plugin.isCompatible, !shuttingDown, processes[plugin.id] == nil,
               PersistenceManager.shared.state.generalPluginEnabled[plugin.id] == true else { return }
         plugins[plugin.id] = plugin
+        Self.removeStaleRings(for: plugin.id)
         let logger = log
         let process = GeneralPluginProcess(plugin: plugin,
             onLine: { [weak self] line, oversized in Task { @MainActor in self?.receive(line, oversized: oversized, from: plugin.id) } },

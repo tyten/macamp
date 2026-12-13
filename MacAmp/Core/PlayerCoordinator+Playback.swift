@@ -119,7 +119,8 @@ extension PlayerCoordinator {
     
     /// Primes audio engine and displays in paused state at a specific position without playing out loud.
     public func preparePausedPlayback(track: TrackItem, at savedTime: TimeInterval) {
-        if !track.url.isFileURL {
+        // A plug-in's entry is primed like a file: its plug-in gets ready at the saved time, paused
+        if !track.url.isFileURL, !PluginAudioSource.isEntry(track.url) {
             mainView.marquee.text = track.displayName
             mainView.marquee.resetScroll()
             mainView.timeDisplay.totalDuration = track.duration

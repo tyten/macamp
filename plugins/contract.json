@@ -322,7 +322,8 @@
         "rate": { "type": "number", "required": true },
         "channels": { "type": "integer", "required": true, "min": 1, "max": 8 },
         "format": { "type": "string", "required": true, "enum": ["f32"] },
-        "frames": { "type": "integer", "required": true, "rule": "Frames the ring holds, a power of two" }
+        "frames": { "type": "integer", "required": true, "rule": "Frames the ring holds, a power of two" },
+        "paused": { "type": "boolean", "required": true, "rule": "MacAmp isn't playing yet: a live source waits for state playing" }
       }
     },
     "source_stop": {
@@ -382,7 +383,7 @@
         "url": { "type": "string", "required": true, "rule": "Existing non-directory file:// URL, http(s):// URL, or plugin://<own bundle id>/<item> (audio.source)" },
         "title": { "type": "string", "required": false, "maxLength": 200, "rule": "plugin:// entries only; defaults to the item" },
         "artist": { "type": "string", "required": false, "maxLength": 200, "rule": "plugin:// entries only" },
-        "duration": { "type": "number", "required": false, "min": 0, "rule": "Seconds, more than 0; required for plugin:// entries" }
+        "duration": { "type": "number", "required": false, "exclusiveMin": 0, "rule": "Seconds; required for plugin:// entries" }
       }
     },
     "skin_text": {

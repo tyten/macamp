@@ -284,6 +284,9 @@ class StdoutValidator:
                 if "min" in fspec and val < fspec["min"]:
                     self.report.fail(f"{self.context}: command '{cmd}' field '{fname}' ({val}) < {fspec['min']}: {quote_line(raw_text)}")
                     return False
+                if "exclusiveMin" in fspec and val <= fspec["exclusiveMin"]:
+                    self.report.fail(f"{self.context}: command '{cmd}' field '{fname}' ({val}) <= {fspec['exclusiveMin']}: {quote_line(raw_text)}")
+                    return False
                 if "max" in fspec and val > fspec["max"]:
                     self.report.fail(f"{self.context}: command '{cmd}' field '{fname}' ({val}) > {fspec['max']}: {quote_line(raw_text)}")
                     return False

@@ -399,7 +399,7 @@ works, and the sound goes through the EQ, the DSP/Effect plug-in, the visualizer
 
 ```json
 {"cmd":"enqueue","url":"plugin://com.example.macamp.synth/patch%2012","title":"Patch 12","artist":"Synth","duration":180}
-{"event":"source_play","url":"plugin://com.example.macamp.synth/patch%2012","position":42.5,"path":"…/source-….ring","rate":48000,"channels":2,"format":"f32","frames":131072}
+{"event":"source_play","url":"plugin://com.example.macamp.synth/patch%2012","position":42.5,"path":"…/source-….ring","rate":48000,"channels":2,"format":"f32","frames":131072,"paused":false}
 {"event":"source_stop","url":"plugin://com.example.macamp.synth/patch%2012","path":"…/source-….ring"}
 ```
 
@@ -408,16 +408,21 @@ works, and the sound goes through the EQ, the DSP/Effect plug-in, the visualizer
 - `source_play`: the entry starts at `position` seconds (not `0` after a seek or a resumed session). Map the ring at
   `path` (in `hello.cache`) and write the sound from there, at `rate` and with `channels`, even if your source has
   another format: convert it (AVAudioConverter). A new `source_play` replaces the one before it: stop writing the old
-  ring.
+  ring. `paused` is `true` when MacAmp isn't playing (a seek while paused, a resumed session): get ready at `position`;
+  a live source writes nothing until a `state` event with `playing`, one that can wait may fill the ring.
 - `source_stop`: MacAmp has what it needs from the ring at `path` and deletes it; stop writing it. It comes when the
   track ends, is stopped or changes, and before the `source_play` of a seek. Ignore one whose `path` you have already
   left.
 - Pause: MacAmp stops reading, the ring fills up and you wait. A live source that can't wait pauses itself on the
   `state` event (`paused`) and goes on with `playing`.
 - If the plug-in isn't running, the entry doesn't play ("Plug-in: … isn't running"). If no frames come for 10 seconds
-  while MacAmp has nothing left to play, the track ends.
+  while MacAmp plays and has nothing left (60 seconds before a run's first frame), the track ends. A paused player
+  never times out.
+- MacAmp keeps the entry's `duration` from your `enqueue`; a bookmark or a typed address doesn't, so the copy you added
+  is what plays. Crossfade doesn't overlap two of your entries: you make one sound at a time.
 
-**The ring file** (`mmap` it read-write, `MAP_SHARED`). Little-endian; offsets in bytes:
+**The ring file** (`mmap` it read-write, `MAP_SHARED`). Open the file MacAmp made as it is, never create or truncate it
+(Python: `open(path, "r+b")`, not `"w+b"`): MacAmp fails a run whose file got shorter. Little-endian; offsets in bytes:
 
 | Offset | Type | Field |
 |---|---|---|

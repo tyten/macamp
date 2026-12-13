@@ -20,12 +20,24 @@ extension GeneralPluginHost {
     }
 
     /// The sound of a `plugin://` entry while its plug-in runs; events reach it as long as it does
-    func audioSource(for track: TrackItem, rate: Double) -> PluginAudioSource? {
-        guard let owner = PluginAudioSource.pluginID(of: track.url),
-              let id = processes.keys.first(where: { $0.caseInsensitiveCompare(owner) == .orderedSame }) else { return nil }
-        return PluginAudioSource(url: track.url, title: track.title, artist: track.artist, duration: track.duration, rate: rate,
-                                 folder: Self.cacheFolder(for: id)) { [weak self] event in
+    func audioSource(for track: TrackItem, rate: Double) throws -> PluginAudioSource {
+        let owner = PluginAudioSource.pluginID(of: track.url) ?? ""
+        guard let id = processes.keys.first(where: { $0.caseInsensitiveCompare(owner) == .orderedSame }) else {
+            throw PluginSourceError.notRunning(owner)
+        }
+        guard let source = PluginAudioSource(url: track.url, title: track.title, artist: track.artist, duration: track.duration,
+                                             rate: rate, folder: Self.cacheFolder(for: id), send: { [weak self] event in
             MainActor.assumeIsolated { self?.processes[id]?.send(event) }
+        }) else { throw PluginSourceError.noLength }
+        return source
+    }
+
+    /// Rings of runs MacAmp didn't end (quit or crashed mid-run); a plug-in starting has none in use
+    nonisolated static func removeStaleRings(for id: String) {
+        let folder = cacheFolder(for: id)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        for name in names where name.hasPrefix("source-") && name.hasSuffix(".ring") {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
         }
     }
 }
