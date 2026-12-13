@@ -169,7 +169,8 @@ func skinTests() {
             if let cg = anim?.frames.first?.image.cgImage(forProposedRect: nil, context: nil, hints: nil),
                let raw = cg.dataProvider?.data as Data? {
                 // Bottom-right corner of 32x32 cursor is masked out (alpha == 0), not opaque black
-                let cornerAlpha = raw[((31 * 32 + 31) * 4) + 3]
+                let cornerIndex: Int = (31 * 32 + 31) * 4 + 3 // typed: Xcode 27 times out inferring it inside the subscript
+                let cornerAlpha = raw[cornerIndex]
                 assertEqual(cornerAlpha, 0, "24-bit .CUR AND mask makes background transparent (alpha=\(cornerAlpha))")
             } else {
                 assertTrue(false, "Decoded animated cursor frame has CGImage")

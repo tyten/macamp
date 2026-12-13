@@ -28,7 +28,8 @@ trap 'rm -rf "$STAGING"' EXIT
         MacAmpGoom.c core/{filters,gfontlib,goom_core,graphic,ifs,ifs_display,lines,readme,surf3d,surface,tentacle3d}.c \
         -o "$STAGING/libgoom.dylib"
 )
-lipo "$STAGING/libgoom.dylib" -verify_arch arm64 x86_64
+# One arch per call: Xcode 27's lipo rejects -verify_arch with two
+for arch in arm64 x86_64; do lipo "$STAGING/libgoom.dylib" -verify_arch "$arch"; done
 (
     cd "$ROOT"
     zip -qr "$STAGING/GOOM-source.zip" MacAmp/Vendor/GOOM scripts/build_goom.sh

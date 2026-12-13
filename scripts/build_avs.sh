@@ -40,7 +40,8 @@ for ARCH in arm64 x86_64; do
         -current_version 2.82 "$OBJ"/*.o -o "$STAGING/libavs-$ARCH.dylib"
 done
 lipo -create "$STAGING/libavs-arm64.dylib" "$STAGING/libavs-x86_64.dylib" -output "$STAGING/libavs.dylib"
-lipo "$STAGING/libavs.dylib" -verify_arch arm64 x86_64
+# One arch per call: Xcode 27's lipo rejects -verify_arch with two
+for arch in arm64 x86_64; do lipo "$STAGING/libavs.dylib" -verify_arch "$arch"; done
 # Local symbols only (2.4 of 6.5 MB); the exported AVS API stays. Xcode signs the copy it embeds.
 xcrun strip -x "$STAGING/libavs.dylib"
 

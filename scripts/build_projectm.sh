@@ -24,7 +24,8 @@ build_library() {
         -DBUILD_TESTING=OFF -DENABLE_SDL_UI=OFF -DBUILD_SHARED_LIBS=ON >/dev/null
     cmake --build "$output_dir/cmake" -j"$(sysctl -n hw.ncpu)" >/dev/null
     cmake --install "$output_dir/cmake" --prefix "$output_dir/install" >/dev/null
-    lipo "$output_dir/install/lib/libprojectM-4.4.dylib" -verify_arch arm64 x86_64
+    # One arch per call: Xcode 27's lipo rejects -verify_arch with two
+    for arch in arm64 x86_64; do lipo "$output_dir/install/lib/libprojectM-4.4.dylib" -verify_arch "$arch"; done
 }
 
 if [ -f "$SCRIPT_DIR/CMakeLists.txt" ]; then
