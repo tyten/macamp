@@ -651,6 +651,99 @@ func pluginTests() {
         }
     }
 
+    testGroup("General Purpose: window controls (window.controls)") {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("macamp-tests/controls-\(UUID().uuidString)", isDirectory: true)
+        let log = root.appendingPathComponent("events.log")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let controls = #"[{"id":"label","type":"label","text":"Search:"},{"id":"q","type":"edit","text":"abc"},"#
+            + #"{"id":"go","type":"button","text":"Search","width":50},{"id":"hd","type":"check","text":"HD","value":true,"bar":"bottom"}]"#
+        let script = """
+        #!/bin/sh
+        while IFS= read -r line; do
+          printf '%s\\n' "$line" >> '\(log.path)'
+          case "$line" in
+            *'"event":"hello"'*)
+              printf '%s\\n' '{"cmd":"window","id":"main","title":"Search","height":232}'
+              printf '%s\\n' '{"cmd":"window_controls","window":"main","controls":\(controls)}'
+              printf '%s\\n' '{"cmd":"window_controls","window":"main","controls":[{"id":"x","type":"slider"}],"req":"k1"}'
+              printf '%s\\n' '{"cmd":"window_controls","window":"main","controls":[{"id":"x","type":"button"},{"id":"x","type":"edit"}],"req":"k2"}'
+              printf '%s\\n' '{"cmd":"window_controls","window":"main","controls":[{"id":"x","type":"button","value":true}],"req":"k3"}'
+              printf '%s\\n' '{"cmd":"window_controls","window":"missing","controls":[],"req":"k4"}'
+              printf '%s\\n' '{"cmd":"window_set","window":"main","id":"go","enabled":false}'
+              printf '%s\\n' '{"cmd":"window_set","window":"main","id":"go","value":true,"req":"k5"}'
+              printf '%s\\n' '{"cmd":"window_set","window":"main","id":"nope","text":"x","req":"k6"}'
+              printf '%s\\n' '{"cmd":"window_set","window":"main","id":"q","req":"k7"}'
+              printf '%s\\n' '{"cmd":"window_set","window":"main","id":"label","text":"Find:","req":"done"}'
+              ;;
+            *'"event":"quit"'*) exit 0 ;;
+          esac
+        done
+        """
+        let bundle = root.appendingPathComponent("Controls.macampplugin")
+        let macos = bundle.appendingPathComponent("Contents/MacOS")
+        try FileManager.default.createDirectory(at: macos, withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: [
+            "CFBundleIdentifier": "com.macamp.tests.controls", "CFBundleShortVersionString": "1.0",
+            "MacAmpPluginKind": "general", "MacAmpPluginTitle": "Controls [gen_controls]", "MacAmpPluginTool": "tool",
+            "MacAmpPluginAPI": 1, "MacAmpPluginNetwork": false,
+        ], format: .xml, options: 0).write(to: bundle.appendingPathComponent("Contents/Info.plist"))
+        try script.write(to: macos.appendingPathComponent("tool"), atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: macos.appendingPathComponent("tool").path)
+        guard let plugin = PluginManager.readGeneral(bundle) else { assertTrue(false, "Controls plug-in read"); return }
+
+        let host = GeneralPluginHost(actions: .init(
+            offline: { true }, track: { nil }, playback: { (.stopped, 0) }, volume: { 50 },
+            play: {}, pause: {}, stop: {}, next: {}, previous: {}, seek: { _ in }, fadeout: {},
+            stopAfterCurrent: { _ in }, setVolume: { _ in }, enqueue: { _ in }, status: { _ in }), windows: PluginWindowManager())
+        host.setEnabled(plugin, true)
+        defer { host.setEnabled(plugin, false) }
+        func events() -> [[String: Any]] {
+            ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n")
+                .compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        }
+        func error(_ req: String) -> String? {
+            events().first { $0["event"] as? String == "error" && $0["req"] as? String == req }?["code"] as? String
+        }
+        assertTrue(spinRunLoop(until: {
+            host.windows.view(pluginID: plugin.id, windowID: "main")?.controls.controls.first?.text == "Find:" && error("k7") != nil
+        }, timeout: 3), "window_controls and window_set applied")
+        guard let view = host.windows.view(pluginID: plugin.id, windowID: "main") else { return }
+        let model = view.controls
+        assertEqual(model.controls.map(\.id), ["label", "q", "go", "hd"], "Invalid window_controls leave the controls as they were")
+        assertEqual(model.controls.map(\.kind), [.label, .edit, .button, .check], "Control kinds read")
+        assertTrue(model.controls[1].text == "abc" && model.controls[2].width == 50 && !model.controls[2].enabled
+                   && model.controls[3].value && model.controls[3].bar == .bottom && model.controls[0].bar == .top,
+                   "Text, width, enabled, value and bar read, window_set disables the button")
+        assertTrue(model.has(.top) && model.has(.bottom), "Both bars in use")
+        assertEqual(["k1", "k2", "k3", "k4", "k5", "k6", "k7"].map(error),
+                    ["invalid", "invalid", "invalid", "not_found", "invalid", "not_found", "invalid"],
+                    "Unknown kind, duplicate id, value on a button, unknown window, value on a button, unknown control, empty window_set")
+
+        // People type, press and tick: each event carries every edit's text and check's state
+        model.text("q").wrappedValue = "health"
+        model.fire("go")
+        model.value("hd").wrappedValue = false
+        func controlEvents() -> [[String: Any]] { events().filter { $0["event"] as? String == "window_control" } }
+        assertTrue(spinRunLoop(until: { controlEvents().count == 2 }, timeout: 2), "window_control sent for the button and the check")
+        let sent = controlEvents()
+        assertTrue(sent.first?["window"] as? String == "main" && sent.first?["id"] as? String == "go"
+                   && (sent.first?["values"] as? [String: Any])?["q"] as? String == "health"
+                   && (sent.first?["values"] as? [String: Any])?["hd"] as? Bool == true, "Button event carries the typed text and the check")
+        assertTrue(sent.last?["id"] as? String == "hd" && (sent.last?["values"] as? [String: Any])?["hd"] as? Bool == false,
+                   "Check event carries its new state")
+
+        // The bars take their height from the list; none left when the plug-in sends []
+        view.frame = NSRect(x: 0, y: 0, width: 275, height: 200)
+        view.layoutSubtreeIfNeeded()
+        let list = view.subviews.first { $0 is NSScrollView }
+        assertEqual(list?.frame, NSRect(x: 0, y: PluginControl.Constants.barHeight, width: 275, height: 200 - 2 * PluginControl.Constants.barHeight),
+                    "The list sits between the two bars")
+        assertEqual(host.windows.setControls([], pluginID: plugin.id, windowID: "main"), nil, "window_controls [] accepted")
+        view.layoutSubtreeIfNeeded()
+        assertEqual(list?.frame, NSRect(x: 0, y: 0, width: 275, height: 200), "No bars: the list fills the window again")
+    }
+
     testGroup("General Purpose: package, lifecycle, commands and settings") {
         let savedState = PersistenceManager.shared.state
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("macamp-tests/general-\(UUID().uuidString)", isDirectory: true)
@@ -843,7 +936,7 @@ func pluginTests() {
             try? FileManager.default.removeItem(at: root)
         }
 
-        let expectedSupports = ["player", "settings", "settings.number", "cache", "track.file", "errors", "window", "window.lines", "notify", "track.gain", "playlist.read", "settings.qr", "player.options", "player.eq", "skin.colors", "window.skin", "audio.source"]
+        let expectedSupports = ["player", "settings", "settings.number", "cache", "track.file", "errors", "window", "window.lines", "notify", "track.gain", "playlist.read", "settings.qr", "player.options", "player.eq", "skin.colors", "window.skin", "audio.source", "window.controls"]
         assertEqual(PluginCapability.supportedNames(for: .general), expectedSupports, "Capability table matches 0.18 stable list")
         assertEqual(Set(PluginErrorCode.allCases.map(\.rawValue)),
                     ["unknown_command", "unsupported", "invalid", "not_found", "limit", "denied"],
@@ -884,11 +977,11 @@ func pluginTests() {
                    "Empty string in MacAmpPluginRequires is rejected")
 
         let newerBundle = try makeBundle(name: "NeedsNewer", script: "#!/bin/sh\necho ran > '\(root.path)/should-not-exist'\n",
-                                         api: 1, requires: ["window.controls", "future.magic"])
+                                         api: 1, requires: ["window.assets", "future.magic"])
         let installedNewer = try PluginManager.install(newerBundle)
         guard let newerPlugin = installedNewer.general else { assertTrue(false, "Incompatible plug-in installs"); return }
         assertTrue(!newerPlugin.isCompatible, "Missing requirements mark plug-in incompatible")
-        assertEqual(newerPlugin.incompatibilityReason, "window.controls, future.magic", "Missing requirements listed in order")
+        assertEqual(newerPlugin.incompatibilityReason, "window.assets, future.magic", "Missing requirements listed in order")
         let api3Bundle = try makeBundle(name: "API2", script: "#!/bin/sh\nexit 0\n", api: 2, requires: ["window"])
         guard let api3Plugin = PluginManager.readGeneral(api3Bundle) else { assertTrue(false, "API 2 bundle reads"); return }
         assertTrue(!api3Plugin.isCompatible && api3Plugin.incompatibilityReason == "API 2", "API 2 is newer than this MacAmp")
@@ -897,7 +990,7 @@ func pluginTests() {
             offline: { true }, track: { nil }, playback: { (.stopped, 0) }, volume: { 50 },
             play: {}, pause: {}, stop: {}, next: {}, previous: {}, seek: { _ in }, fadeout: {},
             stopAfterCurrent: { _ in }, setVolume: { _ in }, enqueue: { _ in }, status: { _ in }))
-        assertEqual(compatHost.status(for: newerPlugin), "needs a newer MacAmp: window.controls, future.magic", "Incompatible status shown")
+        assertEqual(compatHost.status(for: newerPlugin), "needs a newer MacAmp: window.assets, future.magic", "Incompatible status shown")
         assertEqual(compatHost.status(for: api3Plugin), "needs a newer MacAmp: API 2", "API 2 status shown")
         // Even if session.json has enabled=true, incompatible plug-ins never start
         PersistenceManager.shared.state.generalPluginEnabled[newerPlugin.id] = true
@@ -924,7 +1017,7 @@ func pluginTests() {
             *'"event":"hello"'*)
               printf '%s\\n' 'not-json'
               printf '%s\\n' '{"cmd":"invented_cmd","req":"r1"}'
-              printf '%s\\n' '{"cmd":"window_controls","req":42}'
+              printf '%s\\n' '{"cmd":"window_assets","req":42}'
               printf '%s\\n' '{"cmd":"window","id":"ui","title":"UI","height":200,"content":"controls","req":"c1"}'
               printf '%s\\n' '{"cmd":"window","id":"ui","title":"UI","height":200,"content":"bogus","req":"c2"}'
               printf '%s\\n' '{"cmd":"window_show","window":"missing","req":"nf1"}'
@@ -1673,6 +1766,9 @@ func pluginTests() {
         assertEqual(limits["windowMaxHeight"] as? Int, Int(PluginWindowManager.Constants.maxHeight), "limit windowMaxHeight")
         assertEqual(limits["windowMaxLines"] as? Int, PluginWindowManager.Constants.maxLines, "limit windowMaxLines")
         assertEqual(limits["windowLineMaxLength"] as? Int, PluginWindowManager.Constants.maxLineLength, "limit windowLineMaxLength")
+        assertEqual(limits["windowMaxControls"] as? Int, PluginControl.Constants.maxControls, "limit windowMaxControls")
+        assertEqual(limits["controlIDMaxLength"] as? Int, PluginControl.Constants.maxIDLength, "limit controlIDMaxLength")
+        assertEqual(limits["controlTextMaxLength"] as? Int, PluginControl.Constants.maxTextLength, "limit controlTextMaxLength")
         assertEqual(limits["fontSizeMin"] as? Int, AppState.fontSizeRange.lowerBound, "limit fontSizeMin")
         assertEqual(limits["fontSizeMax"] as? Int, AppState.fontSizeRange.upperBound, "limit fontSizeMax")
         assertEqual(limits["volumeMin"] as? Int, 0, "limit volumeMin")

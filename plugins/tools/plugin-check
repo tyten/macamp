@@ -238,20 +238,82 @@ class StdoutValidator:
             self.report.fail(f"{self.context}: unknown command '{cmd}': {quote_line(raw_text)}")
             return False
 
-        fields = spec.get("fields", {})
-        allowed_keys = set(fields.keys()) | {"cmd", "req"}
-        extra_keys = set(obj.keys()) - allowed_keys
-        if extra_keys:
-            self.report.warn(f"{self.context}: command '{cmd}' has unrecognized field(s) {sorted(extra_keys)}: {quote_line(raw_text)}")
+        if not self._check_fields(cmd, spec.get("fields", {}), obj, raw_text, {"cmd", "req"}):
+            return False
 
-        for fname, fspec in fields.items():
-            if fname not in obj:
+        # Command-specific semantic checks
+        if cmd == "options" and "shuffle" not in obj and "repeat" not in obj:
+            self.report.fail(f"{self.context}: command 'options' needs shuffle or repeat: {quote_line(raw_text)}")
+            return False
+        if cmd == "eq" and "on" not in obj and "auto" not in obj and "preset" not in obj:
+            self.report.fail(f"{self.context}: command 'eq' needs on, auto or preset: {quote_line(raw_text)}")
+            return False
+        if cmd == "window_controls":
+            ids = [item["id"] for item in obj["controls"]]
+            if len(set(ids)) != len(ids):
+                self.report.fail(f"{self.context}: window_controls has duplicate control ids: {quote_line(raw_text)}")
+                return False
+            if any("value" in item and item["type"] != "check" for item in obj["controls"]):
+                self.report.fail(f"{self.context}: window_controls 'value' fits only a check: {quote_line(raw_text)}")
+                return False
+        if cmd == "window_set" and not any(key in obj for key in ("text", "value", "enabled")):
+            self.report.fail(f"{self.context}: command 'window_set' needs text, value or enabled: {quote_line(raw_text)}")
+            return False
+        if cmd == "enqueue":
+            url = obj["url"]
+            if url.startswith("plugin://"):
+                parts = urllib.parse.urlsplit(url)
+                if not self.plugin_id or urllib.parse.unquote(parts.netloc).lower() != self.plugin_id.lower() or len(parts.path) < 2:
+                    self.report.fail(f"{self.context}: enqueue plugin:// url must be plugin://<CFBundleIdentifier>/<item>: {quote_line(raw_text)}")
+                    return False
+                if not is_strict_number(obj.get("duration")) or not 0 < obj["duration"] < float("inf"):
+                    self.report.fail(f"{self.context}: enqueue of a plugin:// entry needs duration > 0: {quote_line(raw_text)}")
+                    return False
+            elif not (url.startswith("file://") or url.startswith("http://") or url.startswith("https://")):
+                self.report.fail(f"{self.context}: enqueue url must be file://, http(s):// or plugin://: {quote_line(raw_text)}")
+                return False
+
+        elif cmd == "setting":
+            key = obj["key"]
+            if key not in self.settings_by_key:
+                self.report.fail(f"{self.context}: setting '{key}' is not declared in MacAmpPluginSettings: {quote_line(raw_text)}")
+                return False
+            if not check_setting_value(self.settings_by_key[key], obj["value"]):
+                self.report.fail(f"{self.context}: setting '{key}' value {obj['value']!r} violates manifest schema: {quote_line(raw_text)}")
+                return False
+
+        elif cmd == "window":
+            wid = obj["id"]
+            if wid not in self.windows and len(self.windows) >= self.limits["maxWindowsPerPlugin"]:
+                self.report.fail(
+                    f"{self.context}: exceeds maxWindowsPerPlugin ({self.limits['maxWindowsPerPlugin']}): {quote_line(raw_text)}"
+                )
+                return False
+            self.windows[wid] = obj
+
+        elif cmd in ("window_show", "window_hide", "window_lines", "window_select", "window_style", "window_controls", "window_set"):
+            wid = obj["window"]
+            if wid not in self.windows:
+                self.report.fail(f"{self.context}: command '{cmd}' references undeclared window '{wid}': {quote_line(raw_text)}")
+                return False
+
+        return True
+
+    def _check_fields(self, cmd, fields, obj, raw_text, envelope, prefix=""):
+        """Checks obj against its field specs; prefix names an array item (controls[2].) in the messages"""
+        extra_keys = set(obj.keys()) - set(fields.keys()) - envelope
+        if extra_keys:
+            self.report.warn(f"{self.context}: command '{cmd}' has unrecognized field(s) {sorted(prefix + k for k in extra_keys)}: {quote_line(raw_text)}")
+
+        for name, fspec in fields.items():
+            fname = prefix + name
+            if name not in obj:
                 if fspec.get("required"):
                     self.report.fail(f"{self.context}: command '{cmd}' missing required field '{fname}': {quote_line(raw_text)}")
                     return False
                 continue
 
-            val = obj[fname]
+            val = obj[name]
             if not validate_field_type(val, fspec["type"]):
                 self.report.fail(
                     f"{self.context}: command '{cmd}' field '{fname}' expected {fspec['type']}, got {type(val).__name__}: {quote_line(raw_text)}"
@@ -260,6 +322,10 @@ class StdoutValidator:
 
             if val is None:
                 continue
+            if "items" in fspec:
+                for index, item in enumerate(val):
+                    if not self._check_fields(cmd, fspec["items"], item, raw_text, set(), f"{fname}[{index}]."):
+                        return False
 
             if "enum" in fspec:
                 if cmd == "window" and fname == "content" and val in self.planned_contents:
@@ -302,52 +368,6 @@ class StdoutValidator:
                                 f"{self.context}: command '{cmd}' field '{fname}' item exceeds {fspec['itemMaxLength']} chars: {quote_line(raw_text)}"
                             )
                             return False
-
-        # Command-specific semantic checks
-        if cmd == "options" and "shuffle" not in obj and "repeat" not in obj:
-            self.report.fail(f"{self.context}: command 'options' needs shuffle or repeat: {quote_line(raw_text)}")
-            return False
-        if cmd == "eq" and "on" not in obj and "auto" not in obj and "preset" not in obj:
-            self.report.fail(f"{self.context}: command 'eq' needs on, auto or preset: {quote_line(raw_text)}")
-            return False
-        if cmd == "enqueue":
-            url = obj["url"]
-            if url.startswith("plugin://"):
-                parts = urllib.parse.urlsplit(url)
-                if not self.plugin_id or urllib.parse.unquote(parts.netloc).lower() != self.plugin_id.lower() or len(parts.path) < 2:
-                    self.report.fail(f"{self.context}: enqueue plugin:// url must be plugin://<CFBundleIdentifier>/<item>: {quote_line(raw_text)}")
-                    return False
-                if not is_strict_number(obj.get("duration")) or not 0 < obj["duration"] < float("inf"):
-                    self.report.fail(f"{self.context}: enqueue of a plugin:// entry needs duration > 0: {quote_line(raw_text)}")
-                    return False
-            elif not (url.startswith("file://") or url.startswith("http://") or url.startswith("https://")):
-                self.report.fail(f"{self.context}: enqueue url must be file://, http(s):// or plugin://: {quote_line(raw_text)}")
-                return False
-
-        elif cmd == "setting":
-            key = obj["key"]
-            if key not in self.settings_by_key:
-                self.report.fail(f"{self.context}: setting '{key}' is not declared in MacAmpPluginSettings: {quote_line(raw_text)}")
-                return False
-            if not check_setting_value(self.settings_by_key[key], obj["value"]):
-                self.report.fail(f"{self.context}: setting '{key}' value {obj['value']!r} violates manifest schema: {quote_line(raw_text)}")
-                return False
-
-        elif cmd == "window":
-            wid = obj["id"]
-            if wid not in self.windows and len(self.windows) >= self.limits["maxWindowsPerPlugin"]:
-                self.report.fail(
-                    f"{self.context}: exceeds maxWindowsPerPlugin ({self.limits['maxWindowsPerPlugin']}): {quote_line(raw_text)}"
-                )
-                return False
-            self.windows[wid] = obj
-
-        elif cmd in ("window_show", "window_hide", "window_lines", "window_select", "window_style"):
-            wid = obj["window"]
-            if wid not in self.windows:
-                self.report.fail(f"{self.context}: command '{cmd}' references undeclared window '{wid}': {quote_line(raw_text)}")
-                return False
-
         return True
 
 

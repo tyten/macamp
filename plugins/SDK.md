@@ -172,16 +172,17 @@ MacAmp's plug-in contract follows six rules:
 | `audio.process` | `dsp` plug-ins only: `audio_subscribe` / `audio_unsubscribe` commands, `audio_ready` / `audio_flush` events — the plug-in changes the sound MacAmp plays (since 0.16) |
 | `window.skin` | Its own skinned window from `Contents/Resources/skin.json`, its controls bound to the plug-in's settings; `skin_text` fills its text fields (section 4b, since 0.16) |
 | `audio.source` | `enqueue` of the plug-in's own `plugin://` entries and `source_play` / `source_stop` events: the plug-in makes the sound of an entry and MacAmp plays it like a file (section 4c, since 0.18) |
+| `window.controls` | `window_controls` and `window_set` commands, `window_control` event: buttons, text fields, checks and labels in bars above and below a lines window (section 6, since 0.18) |
 
 ### Reserved names (`planned` — returns `unsupported` today)
 
 These capability, command, and content names are reserved for future MacAmp versions. Sending them returns `error`
 with `code: "unsupported"` (never `unknown_command`):
 
-- **Capabilities:** `window.controls`, `window.assets`, `window.surface`, `window.frame.none`, `window.resize`,
+- **Capabilities:** `window.assets`, `window.surface`, `window.frame.none`, `window.resize`,
   `menu.items`, `audio.tap`, `audio.mix`, `vis.data`, `playlist.edit`,
   `hotkeys`.
-- **Commands:** `window_controls`, `window_set`, `window_assets`, `surface_present`, `menu`.
+- **Commands:** `window_assets`, `surface_present`, `menu`.
 - **`audio_subscribe` streams:** `tap` and `mix` (`unsupported`; `process` is supported for `dsp` plug-ins).
 - **`window.content` values:** `"controls"`, `"surface"` (`unsupported`; omitted or `"lines"` is supported; any other
   value returns `invalid`).
@@ -242,6 +243,7 @@ Who gets what, and how often:
 | `prepare` | Before a local file loads, and early for the file expected next; only to plug-ins that require `track.gain` | `gain` for that file, up to 0.3 s (nothing for the early one) |
 | `window_shown`, `window_hidden` | A plug-in window opens or closes | — |
 | `window_click` | The user clicks a line in a plug-in window | — |
+| `window_control` | The user presses a button in a plug-in window, presses Return in its text field or ticks its check | — |
 | `audio_ready` | A `dsp` plug-in's ring is ready (after `audio_subscribe`, and again with a new ring when the format changes) | — |
 | `audio_flush` | The user seeked: what the plug-in's filters remember belongs to the old position | — |
 | `source_play` | One of the plug-in's own `plugin://` entries starts playing, or the user seeked in it: a new ring to write its sound into | — |
@@ -267,15 +269,16 @@ Who gets what, and how often:
 | `gain` | Sets a file's level in dB; the answers of all plug-ins add up |
 | `window`, `window_show`, `window_hide` | Declares, opens and closes a skinned window |
 | `window_lines`, `window_select`, `window_style` | Fills a window with lines, highlights one, sets its font |
+| `window_controls`, `window_set` | Puts buttons, text fields, checks and labels around a window's lines, changes one of them |
 | `audio_subscribe`, `audio_unsubscribe` | A `dsp` plug-in takes the sound MacAmp plays, or gives it back |
 
 ### Fallback pattern
 
 ```text
 if "window.controls" in hello.supports:
-    declare window with interactive controls
+    put a search field and its button in the window (window_controls)
 else:
-    declare window with content "lines" and place options in MacAmpPluginSettings
+    take the search text from a MacAmpPluginSettings text setting
 ```
 
 ---
@@ -561,6 +564,17 @@ within a moment.
   while shown.
 - `window_click`: zero-based `line` index clicked by the user.
 
+### `window_control`
+
+```json
+{"event":"window_control","window":"search","id":"go","values":{"q":"health","hd":true}}
+```
+
+- Sent when the user presses a button, presses Return in a text field or ticks a check (`window.controls`). `id` is that
+  control's.
+- `values` holds every text field's text and every check's state, by control id, so a plug-in never has to follow
+  typing. Text fields report nothing while the user types.
+
 ---
 
 ## 6. Commands: plug-in to MacAmp
@@ -675,8 +689,8 @@ context menu (beside Album Art, ordered by plug-in title).
   - `id`: non-empty string, ≤ 64 characters, ASCII letters/digits/`_`/`-` only (`^[A-Za-z0-9_-]+$`; no dots).
   - `title`: non-empty string (truncated to 80 characters).
   - `height`: finite positive number, clamped to `116`–`1000` logical px and snapped to Winamp's 29 px vertical grid.
-  - `content`: optional; omitted or `"lines"` is supported; `"controls"` / `"surface"` return `unsupported`; anything
-    else returns `invalid`.
+  - `content`: optional; omitted or `"lines"` is supported; `"controls"` / `"surface"` return `unsupported` (controls go
+    around a lines window: `window_controls`); anything else returns `invalid`.
   - Sending `window` again with an existing `id` updates its title and height.
 - `window_lines`: replaces the scrollable line list rendered in `PLEDIT.TXT` skin colors (`lines`: array of strings,
   at most **2,000** items — exceeding returns `limit`; each line truncated to **500** characters).
@@ -684,6 +698,40 @@ context menu (beside Album Art, ordered by plug-in title).
 - `window_style`: updates `font` (name string or `null` = skin playlist font; unknown names fall back to skin font),
   `size` (integer `7`–`24`), and/or `align` (`"left"`, `"center"`, `"right"`).
 - `window_show` / `window_hide`: opens or closes a declared window (`not_found` if unknown).
+
+### Window controls (`window.controls`, since 0.18)
+
+A lines window can have a bar of controls above its list, below it, or both, laid out like the Media Library's
+"Search:" row and its buttons. Winamp 2.9 gave its plug-ins the same: `wa_dlg.h` skinned the buttons, edit boxes,
+check boxes and static text of a plug-in's own dialog with the skin's `GENEX.BMP`. MacAmp draws them the same way, in
+the skin's `GENEX.BMP` colours and button art.
+
+```json
+{"cmd":"window_controls","window":"search","controls":[
+  {"id":"label","type":"label","text":"Search:"},
+  {"id":"q","type":"edit","text":""},
+  {"id":"go","type":"button","text":"Search","width":50},
+  {"id":"hd","type":"check","text":"HD only","value":false,"bar":"bottom"}]}
+{"cmd":"window_set","window":"search","id":"go","enabled":false}
+{"cmd":"window_set","window":"search","id":"q","text":""}
+```
+
+- `window_controls`: replaces all of a window's controls (at most **16**; more returns `limit`). `[]` removes the bars.
+  Each control:
+  - `id`: unique in the window, ≤ 32 characters, `^[A-Za-z0-9_-]+$`.
+  - `type`: `button`, `edit` (a one-line text field), `check` or `label`.
+  - `text`: a button's, check's or label's caption, or an edit's content (truncated to 200 characters).
+  - `value`: a check's state (default `false`); on any other type it returns `invalid`.
+  - `enabled`: default `true`.
+  - `width`: optional, integer `8`–`1000` skin pixels. Without one, an edit takes the room left in its bar and the
+    others fit their text.
+  - `bar`: `"top"` (default) or `"bottom"`.
+  - Controls sit left to right in the order sent. Each bar is 21 px tall and comes out of the list's height.
+- `window_set`: changes one control's `text`, `value` (checks only) and/or `enabled`. With none of them, or `value` on
+  another type, it returns `invalid`; an unknown `id` returns `not_found`.
+- Send `window_controls` once when you declare the window, then change single controls with `window_set`: sending
+  `window_controls` again replaces what the user typed.
+- Answers arrive as `window_control` events (section 5).
 
 ---
 
@@ -704,6 +752,9 @@ context menu (beside Album Art, ordered by plug-in title).
 | `window_lines` count | `2,000` lines | `error` with code `limit` |
 | `window_lines` item length | `500` chars | Truncated |
 | `window_style` font `size` | `7`–`24` | `error` with code `invalid` |
+| Controls per window (`window_controls`) | `16` | `error` with code `limit` |
+| Control `id` length | `32` chars (`^[A-Za-z0-9_-]+$`) | `error` with code `invalid` |
+| Control `text` length | `200` chars | Truncated |
 | Plug-in log file size | `524,288` bytes (512 KiB) | Rotated to `<id>.log.1` |
 
 ---
@@ -951,10 +1002,11 @@ A `--script` file contains one JSON object per line. Each line is one of:
 
 ## 12. Restrictions
 
-- Plug-in windows render ready-made scrollable line lists styled with the skin's playlist colors, or the plug-in's own
-  skin (`window.skin`) with sliders, toggles and choices bound to its settings and text it sets. Drawing at run time,
-  text input fields and other controls are not stable yet (see reserved `planned` names above). Sound goes only to `dsp`
-  plug-ins and comes only from a plug-in's own `plugin://` entries, only through rings.
+- Plug-in windows render ready-made scrollable line lists styled with the skin's playlist colors, with buttons, text
+  fields, checks and labels around them (`window.controls`), or the plug-in's own skin (`window.skin`) with sliders,
+  toggles and choices bound to its settings and text it sets. Drawing at run time and other controls are not stable yet
+  (see reserved `planned` names above). Sound goes only to `dsp` plug-ins and comes only from a plug-in's own
+  `plugin://` entries, only through rings.
 - Never assume periodic position ticks; track elapsed time locally only while playing and visible.
 - Never load libraries into MacAmp or write outside your `hello.cache` / explicitly configured user paths.
 - Never send undeclared user data over the network; always honor `offline: true`.
