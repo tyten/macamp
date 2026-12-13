@@ -257,10 +257,18 @@ struct SearchBar: View {
     /// Redraws with the new skin's colours: GenexTheme.current is read in body and is not observable by itself
     @ObservedObject private var skinManager = SkinManager.shared
     @Binding var text: String
+    /// Winamp's "Search:"; a plug-in's text field (window.controls) has its own label or none
+    let label: String
+
+    init(text: Binding<String>, label: String = "Search:") {
+        _text = text
+        self.label = label
+    }
+
     var body: some View {
         let theme = GenexTheme.current
         HStack(spacing: 4) {
-            Text("Search:").font(.system(size: 11)).foregroundColor(theme.windowText)
+            if !label.isEmpty { Text(label).font(.system(size: 11)).foregroundColor(theme.windowText) }
             TextField("", text: $text)
                 .textFieldStyle(.plain)
                 .font(.system(size: 11))

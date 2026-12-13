@@ -90,7 +90,7 @@
     { "name": "audio.process", "status": "stable", "kinds": ["dsp"] },
     { "name": "window.skin", "status": "stable", "kinds": ["general", "dsp"] },
     { "name": "audio.source", "status": "stable", "kinds": ["general", "dsp"] },
-    { "name": "window.controls", "status": "planned", "kinds": ["general", "dsp"] },
+    { "name": "window.controls", "status": "stable", "kinds": ["general", "dsp"] },
     { "name": "window.assets", "status": "planned", "kinds": ["general", "dsp"] },
     { "name": "window.surface", "status": "planned", "kinds": ["general", "dsp"] },
     { "name": "window.frame.none", "status": "planned", "kinds": ["general", "dsp"] },
@@ -103,8 +103,6 @@
     { "name": "hotkeys", "status": "planned", "kinds": ["general", "dsp"] }
   ],
   "reservedCommands": [
-    "window_controls",
-    "window_set",
     "window_assets",
     "surface_present",
     "menu"
@@ -137,6 +135,9 @@
     "windowMaxHeight": 1000,
     "windowMaxLines": 2000,
     "windowLineMaxLength": 500,
+    "windowMaxControls": 16,
+    "controlIDMaxLength": 32,
+    "controlTextMaxLength": 200,
     "fontSizeMin": 7,
     "fontSizeMax": 24,
     "volumeMin": 0,
@@ -230,6 +231,14 @@
       "fields": {
         "window": { "type": "string", "required": true },
         "line": { "type": "integer", "required": true, "min": 0 }
+      }
+    },
+    "window_control": {
+      "capability": "window.controls",
+      "fields": {
+        "window": { "type": "string", "required": true },
+        "id": { "type": "string", "required": true, "rule": "The button pressed, the edit where Return was pressed, or the check ticked" },
+        "values": { "type": "object", "required": true, "rule": "Every edit's text (string) and every check's state (boolean), by control id" }
       }
     },
     "prepare": {
@@ -470,6 +479,35 @@
       "fields": {
         "window": { "type": "string", "required": true },
         "lines": { "type": "array<string>", "required": true, "maxItems": 2000, "itemMaxLength": 500 }
+      }
+    },
+    "window_controls": {
+      "capability": "window.controls",
+      "fields": {
+        "window": { "type": "string", "required": true },
+        "controls": {
+          "type": "array<object>", "required": true, "maxItems": 16,
+          "rule": "Replaces the window's controls; [] removes its bars. Ids are unique in the window",
+          "items": {
+            "id": { "type": "string", "required": true, "minLength": 1, "maxLength": 32, "pattern": "^[A-Za-z0-9_-]+$" },
+            "type": { "type": "string", "required": true, "enum": ["button", "edit", "check", "label"] },
+            "text": { "type": "string", "required": false, "default": "", "maxLength": 200, "rule": "A button's, check's or label's caption; an edit's content" },
+            "value": { "type": "boolean", "required": false, "default": false, "rule": "Checks only" },
+            "enabled": { "type": "boolean", "required": false, "default": true },
+            "width": { "type": "integer", "required": false, "min": 8, "max": 1000, "rule": "Skin pixels; an edit without one takes the room left" },
+            "bar": { "type": "string", "required": false, "default": "top", "enum": ["top", "bottom"] }
+          }
+        }
+      }
+    },
+    "window_set": {
+      "capability": "window.controls",
+      "fields": {
+        "window": { "type": "string", "required": true },
+        "id": { "type": "string", "required": true },
+        "text": { "type": "string", "required": false, "maxLength": 200 },
+        "value": { "type": "boolean", "required": false, "rule": "Checks only" },
+        "enabled": { "type": "boolean", "required": false }
       }
     },
     "window_select": {

@@ -136,6 +136,9 @@ final class GeneralPluginHost {
             guard let self else { return }
             self.processes[pluginID]?.send(["event": "window_click", "window": windowID, "line": line])
         }
+        self.windows.onControl = { [weak self] pluginID, windowID, control, values in
+            self?.processes[pluginID]?.send(["event": "window_control", "window": windowID, "id": control, "values": values])
+        }
         self.windows.skinValues = { [weak self] id in
             guard let self, let plugin = PluginManager.general.first(where: { $0.id == id }) ?? self.plugins[id] else { return [:] }
             return self.settings(for: plugin)
@@ -498,6 +501,8 @@ final class GeneralPluginHost {
             if let error = windows.showWindow(pluginID: id, windowID: windowID) {
                 return fail(error, "unknown window \(windowID)")
             }
+        case "window_controls", "window_set":
+            if let error = receiveControls(name, command, from: id) { return fail(error.code, error.message) }
         case "audio_subscribe", "audio_unsubscribe":
             if let error = receiveAudio(name, command, from: id) { return fail(error.code, error.message) }
         case "window_hide":

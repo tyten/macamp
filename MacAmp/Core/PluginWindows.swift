@@ -85,6 +85,7 @@ final class PluginWindowManager {
 
     var onVisibilityChanged: ((_ pluginID: String, _ windowID: String, _ visible: Bool) -> Void)?
     var onClick: ((_ pluginID: String, _ windowID: String, _ line: Int) -> Void)?
+    var onControl: ((_ pluginID: String, _ windowID: String, _ control: String, _ values: [String: Any]) -> Void)?
     var onMenuChanged: (() -> Void)?
     /// A skinned window's controls read the plug-in's settings here and change them through `onSkinChange`
     var skinValues: ((_ pluginID: String) -> [String: PluginSettingValue])?
@@ -196,6 +197,7 @@ final class PluginWindowManager {
         let window = WinampWindow(windowID: windowIDValue, contentRect: rect)
         let view = PluginLinesView()
         view.onClick = { [weak self] line in self?.onClick?(pluginID, windowID, line) }
+        view.controls.onEvent = { [weak self] control, values in self?.onControl?(pluginID, windowID, control, values) }
         let frame = GenWindowFrameView(title: safeTitle, content: view)
         frame.onClose = { [weak self] in self?.hideWindow(key: key, persist: true) }
         frame.onResized = { [weak self, weak window] _ in
@@ -268,6 +270,19 @@ final class PluginWindowManager {
         if let index, !view.lines.indices.contains(index) { return .invalid }
         view.selectLine(index)
         return nil
+    }
+
+    @discardableResult
+    func setControls(_ controls: [PluginControl], pluginID: String, windowID: String) -> PluginErrorCode? {
+        guard let view = entries[Self.fullKey(pluginID: pluginID, windowID: windowID)]?.view else { return .notFound }
+        view.setControls(controls)
+        return nil
+    }
+
+    @discardableResult
+    func setControl(_ id: String, text: String?, value: Bool?, enabled: Bool?, pluginID: String, windowID: String) -> PluginErrorCode? {
+        guard let view = entries[Self.fullKey(pluginID: pluginID, windowID: windowID)]?.view else { return .notFound }
+        return view.controls.update(id, text: text, value: value, enabled: enabled)
     }
 
     @discardableResult

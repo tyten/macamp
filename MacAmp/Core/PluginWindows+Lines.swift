@@ -1,6 +1,7 @@
 import Cocoa
 
-/// Scrollable line list rendered in the skin's playlist palette (`PLEDIT.TXT`) for plug-in windows.
+/// Scrollable line list rendered in the skin's playlist palette (`PLEDIT.TXT`) for plug-in windows, with the
+/// plug-in's control bars (`window.controls`) above and below it.
 final class PluginLinesView: NSView {
     var onClick: ((Int) -> Void)? {
         get { documentView.onClick }
@@ -19,8 +20,11 @@ final class PluginLinesView: NSView {
         }
     }
 
+    let controls = PluginControlsModel()
     private let scrollView = NSScrollView()
     private let documentView = PluginLinesDocumentView()
+    private lazy var topBar = ScaledHostingContent(PluginControlBar(model: controls, bar: .top), insideScaledFrame: true)
+    private lazy var bottomBar = ScaledHostingContent(PluginControlBar(model: controls, bar: .bottom), insideScaledFrame: true)
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -31,14 +35,28 @@ final class PluginLinesView: NSView {
         scrollView.hasVerticalScroller = true
         scrollView.documentView = documentView
         addSubview(scrollView)
+        addSubview(topBar)
+        addSubview(bottomBar)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func layout() {
         super.layout()
-        scrollView.frame = bounds
+        // The bars take their height from the list, as the Library's search row and buttons do
+        let top = controls.has(.top) ? PluginControl.Constants.barHeight : 0
+        let bottom = controls.has(.bottom) ? PluginControl.Constants.barHeight : 0
+        topBar.isHidden = top == 0
+        bottomBar.isHidden = bottom == 0
+        topBar.frame = NSRect(x: 0, y: bounds.height - top, width: bounds.width, height: top)
+        bottomBar.frame = NSRect(x: 0, y: 0, width: bounds.width, height: bottom)
+        scrollView.frame = NSRect(x: 0, y: bottom, width: bounds.width, height: max(0, bounds.height - top - bottom))
         documentView.resize(to: scrollView.contentSize.width)
+    }
+
+    func setControls(_ controls: [PluginControl]) {
+        self.controls.set(controls)
+        needsLayout = true
     }
 
     func setLines(_ lines: [String]) {

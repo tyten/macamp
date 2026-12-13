@@ -107,10 +107,13 @@ public struct Win32Checkbox: View {
     /// Top row of the tick in each of its columns (x 3...9 of the 13 × 13 box)
     static let tickTops = [5, 6, 7, 6, 5, 4, 3]
     @Binding public var isOn: Bool
-    
-    public init(_ label: String, isOn: Binding<Bool>) {
+    /// Win32 black; a plug-in window's check (window.controls) takes the skin's GENEX window text
+    let textColor: Color
+
+    public init(_ label: String, isOn: Binding<Bool>, textColor: Color = Win32Colors.text) {
         self.label = label
         self._isOn = isOn
+        self.textColor = textColor
     }
     
     public var body: some View {
@@ -134,10 +137,10 @@ public struct Win32Checkbox: View {
                         .frame(width: 13, height: 13)
                     }
                 }
-                
+
                 Text(label)
                     .font(.system(size: 11))
-                    .foregroundColor(Win32Colors.text)
+                    .foregroundColor(textColor)
                 
                 Spacer(minLength: 0)
             }
